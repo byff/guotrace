@@ -2,8 +2,10 @@
 import asyncio
 from collections import defaultdict
 from contextlib import suppress
+import datetime
 import hashlib
 import hmac
+import json
 import logging
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ from engine.const import PROVIDERS
 from engine.api import CainiaoError
 from carrier import failure, manual, fingerprint, http, read_account, timeline
 from workspace import Workspace, Notice
-from vault import Vault, tls
+from vault import Vault, tls, replace
 from bridge_api import Bridge, bridge_zip
 
 ROOT = Path(__file__).parent / 'static'
@@ -46,6 +48,46 @@ class Manager:
         self.sync_gate = asyncio.Semaphore(1)
         self.deadlines = {}
         self.jobs = {}
+        self.refresh_config = self._load_refresh()
+
+
+    def _load_refresh(self):
+        path = self.store.path / 'refresh.json'
+        default = {'mode': 'interval', 'interval': INTERVAL, 'schedule': []}
+        if path.exists():
+            try:
+                raw = json.loads(self.store.cipher.decrypt(path.read_bytes()))
+                if isinstance(raw, dict):
+                    return {**default, **raw}
+            except Exception:
+                pass
+        return default
+
+    def _save_refresh(self):
+        path = self.store.path / 'refresh.json'
+        replace(path, self.store.cipher.encrypt(json.dumps(self.refresh_config, ensure_ascii=False).encode()))
+
+    def next_deadline(self, aid):
+        cfg = self.refresh_config
+        now = NOW()
+        candidates = []
+        interval = cfg.get('interval', 30)
+        mode = cfg.get('mode', 'interval')
+        if interval and mode in ('interval', 'both'):
+            candidates.append(now + interval * 60)
+        if cfg.get('schedule') and mode in ('schedule', 'both'):
+            t = datetime.datetime.now()
+            today = int(t.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+            for s in cfg['schedule']:
+                parts = s.split(':')
+                h, m = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+                target = today + h * 3600 + m * 60
+                if target <= now:
+                    target += 86400
+                candidates.append(target)
+        if not candidates:
+            return now + 60
+        return min(candidates)
 
 
     @property
@@ -147,7 +189,7 @@ class Manager:
             self.store.put(aid, fresh)
             if profile:
                 self.flow.committed = True
-            self.deadlines[aid] = NOW() + INTERVAL * 60
+            self.deadlines[aid] = self.next_deadline(aid)
             await self.clean_profile(old.get('profile'))
             return {'id': aid, 'count': len(fresh['rows']), 'message':fresh.get('message','')}
 
@@ -163,7 +205,7 @@ class Manager:
                 state, message = failure(exc)
                 fresh = {**old, 'state':state, 'message':message}
                 logging.warning('Sync %s / %s / %s',old['site'],state,type(exc).__name__)
-            self.deadlines[aid] = NOW()+INTERVAL*60
+            self.deadlines[aid] = self.next_deadline(aid)
             self.store.put(aid, {**fresh, 'attempt':NOW()})
 
     def schedule(self, aid, force=False):
@@ -174,7 +216,7 @@ class Manager:
             if NOW() - a.get('attempt',0) < 60:
                 return False
         elif (not a['enabled'] or a['state'] in PAUSED or
-              self.deadlines.get(aid, a.get('attempt',0)+INTERVAL*60)>NOW()):
+              self.deadlines.get(aid, self.next_deadline(aid))>NOW()):
             return False
         job = self.jobs[aid] = asyncio.create_task(self.sync(aid))
         def complete(task):
@@ -194,7 +236,36 @@ class Manager:
             return self.bridge.revoke()
         if action == 'list':
             return {'accounts':[visible(a) for a in self.accounts.values()], 'busy':list(self.jobs),
-                    'interval':INTERVAL}
+                    'interval':self.refresh_config.get('interval', INTERVAL),
+                    'refresh':self.refresh_config}
+        if action == 'get_refresh':
+            return self.refresh_config
+        if action == 'set_refresh':
+            cfg = data
+            if not isinstance(cfg, dict):
+                raise Notice('无效的刷新设置。')
+            mode = cfg.get('mode', 'interval')
+            if mode not in ('interval', 'schedule', 'both'):
+                raise Notice('无效的刷新模式。')
+            interval = int(cfg.get('interval', 30))
+            if interval < 5 or interval > 1440:
+                raise Notice('间隔时间需在 5-1440 分钟之间。')
+            schedule = cfg.get('schedule', [])
+            if not isinstance(schedule, list):
+                raise Notice('定时列表无效。')
+            cleaned = []
+            for s in schedule:
+                s = str(s).strip()
+                if not re.match(r'^\d{1,2}(:\d{2})?$', s):
+                    raise Notice('时间格式无效，请使用 HH:MM 或 HH。')
+                parts = s.split(':')
+                h, m = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+                if h > 23 or m > 59:
+                    raise Notice('时间格式无效。')
+                cleaned.append(f'{h:02d}:{m:02d}')
+            self.refresh_config = {'mode': mode, 'interval': interval, 'schedule': sorted(set(cleaned))}
+            self._save_refresh()
+            return {'ok': True, 'config': self.refresh_config}
         if action == 'logout':
             self.sessions.pop(user, None)
             async with self.workspace_lock:
@@ -300,8 +371,14 @@ class Manager:
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
 
-def build(manager, digest, host, port):
+def build(manager, digest, host, port, extra_origins=''):
     origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
+    for d in extra_origins.split(','):
+        d = d.strip()
+        if d:
+            origins.add('https://' + d + ':' + str(port))
+            origins.add('https://' + d)
+    state = {'digest': digest}
 
     @web.middleware
     async def protect(request, handler):
@@ -331,7 +408,7 @@ def build(manager, digest, host, port):
 
     async def api(request):
         origin = request.headers.get('Origin','')
-        if (origin not in origins or origin != 'https://' + request.host or
+        if (origin not in origins or
                 request.content_type!='application/json' or request.headers.get('X-GuoTrace')!='1'):
             raise web.HTTPForbidden()
         data = await request.json()
@@ -340,7 +417,7 @@ def build(manager, digest, host, port):
         action = request.match_info['action']
         if action == 'unlock':
             manager.limit(('login',request.remote), 10, 90)
-            if not hmac.compare_digest(hashlib.sha256(str(data.get('key','')).encode()).hexdigest(),digest):
+            if not hmac.compare_digest(hashlib.sha256(str(data.get('key','')).encode()).hexdigest(),state['digest']):
                 raise Notice('访问码不正确。')
             token = secrets.token_urlsafe(32)
             manager.sessions[token] = time.monotonic()+3600
@@ -350,12 +427,48 @@ def build(manager, digest, host, port):
         user = request.cookies.get(COOKIE,'')
         if manager.sessions.get(user,0) <= time.monotonic():
             raise web.HTTPUnauthorized()
+        if action == 'change_key':
+            return await change_key(data, user)
         if action not in ('list', 'frame', 'check'):
             manager.sessions[user] = time.monotonic()+3600
         result = web.json_response(await manager.request(action, data, user))
         if action=='logout':
             result.set_cookie(COOKIE, '', max_age=0, httponly=True, secure=True, samesite='Strict',path='/')
         return result
+
+    async def change_key(data, user):
+        old_key = str(data.get('old_key', ''))
+        new_key = str(data.get('new_key', ''))
+        if not hmac.compare_digest(hashlib.sha256(old_key.encode()).hexdigest(), state['digest']):
+            raise Notice('旧访问码不正确。')
+        if len(new_key) < 8:
+            raise Notice('新访问码至少需要 8 位。')
+        if not (re.search(r'[A-Z]', new_key) and re.search(r'[a-z]', new_key)
+                and re.search(r'[0-9]', new_key) and re.search(r'[^A-Za-z0-9]', new_key)):
+            raise Notice('新访问码需同时包含大写字母、小写字母、数字和特殊字符。')
+        if 'guotrace' in new_key.lower() or 'admin' in new_key.lower():
+            raise Notice('新访问码不能包含 guotrace 或 admin。')
+        new_digest = hashlib.sha256(new_key.encode()).hexdigest()
+        if new_digest == state['digest']:
+            raise Notice('新访问码不能与当前访问码相同。')
+        history_path = manager.store.path / 'access_history.json'
+        history = []
+        if history_path.exists():
+            try:
+                raw = json.loads(manager.store.cipher.decrypt(history_path.read_bytes()))
+                if isinstance(raw, list):
+                    history = raw
+            except Exception:
+                history = []
+        if any(isinstance(h, dict) and h.get('hash') == new_digest for h in history):
+            raise Notice('新访问码不能与最近使用过的访问码相同。')
+        history.append({'hash': state['digest'], 'time': NOW()})
+        history = history[-5:]
+        replace(history_path, manager.store.cipher.encrypt(json.dumps(history, ensure_ascii=False).encode()))
+        replace(manager.store.path / 'access.json',
+                manager.store.cipher.encrypt(json.dumps({'digest': new_digest}, ensure_ascii=False).encode()))
+        state['digest'] = new_digest
+        return web.json_response({'ok': True})
 
     async def health(request):
         return web.json_response({'status':'ok','version':'0.2.0'})
@@ -391,5 +504,5 @@ if __name__=='__main__':
     manager = Manager(os.getenv('GT_DATA','/data'))
     for logger in ('engine','aiohttp.access'):
         logging.getLogger(logger).setLevel(logging.CRITICAL)
-    web.run_app(build(manager,digest,host,port),host='0.0.0.0',port=8443,
+    web.run_app(build(manager,digest,host,port,os.getenv('ALLOWED_ORIGINS','')),host='0.0.0.0',port=8443,
                 access_log=None,ssl_context=tls(manager.store.path,host),shutdown_timeout=20)

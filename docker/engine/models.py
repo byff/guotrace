@@ -90,6 +90,7 @@ _PICKUP_CONFIRMATIONS = (
     "快件已被取走",
     "已领取",
     "已被领取",
+    "清点包裹",
 )
 # A signature explicitly recorded with a collection code differs from a
 # station's handoff followed by instructions to use that code later.

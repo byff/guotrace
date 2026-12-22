@@ -53,7 +53,8 @@ def safe_image(value):
         if (url.scheme == 'https' and not url.username and url.port in (443, None)
                 and any(host == s or host.endswith('.' + s) for s in (
                     'alicdn.com', 'tbcdn.cn', 'taobaocdn.com', 'cainiao.com', 'jd.com', '360buyimg.com',
-                    'pddpic.com', 'pinduoduo.com', 'yangkeduo.com', 'mi.com', 'mi-img.com', 'fcbox.com'))):
+                    'pddpic.com', 'pinduoduo.com', 'yangkeduo.com', 'mi.com', 'mi-img.com', 'fcbox.com',
+                    'byteimg.com'))):
             return value
     except ValueError:
         pass

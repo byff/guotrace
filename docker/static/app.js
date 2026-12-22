@@ -10,6 +10,14 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
 const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
 const opt=(v,t,s)=>'<option value="'+esc(v)+'" '+(v===s?'selected':'')+'>'+esc(t)+'</option>';
+function refreshLabel(cfg){
+ if(!cfg)return '刷新：默认间隔';
+ const mode={interval:'间隔',schedule:'定时',both:'间隔+定时'}[cfg.mode]||'间隔';
+ let parts=[mode];
+ if(cfg.mode!=='schedule'&&cfg.interval)parts.push('每 '+cfg.interval+' 分钟');
+ if(cfg.schedule?.length)parts.push('定时 '+cfg.schedule.join(', '));
+ return '刷新：'+parts.join('，');
+}
 let data={accounts:[],busy:[]},page='list',group='all',hiding=false,filter='',view=null,selected=null,version=0;
 let token='',poll,timer,flowGeneration=0;
 const modal=$('#modal'),content=$('#content');
@@ -50,6 +58,50 @@ $('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
  await api('unlock',{key:$('#password').value});$('#password').value='';await update();
 },$('#unlock button'))};
 $('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
+$('#key').onclick=()=>settingsMenu();
+function settingsMenu(){
+ panel('设置',
+  '<div class="line settings-nav"><button class="primary" id="goChangeKey">修改访问码</button><button id="goRefresh">刷新设置</button></div>');
+ $('#goChangeKey').onclick=()=>changeKey();
+ $('#goRefresh').onclick=()=>refreshSettings();
+}
+function changeKey(){
+ panel('修改访问码',
+  '<label>当前访问码<input id="oldKey" type="password" autocomplete="current-password" placeholder="请输入当前访问码" required></label>'+
+  '<label>新访问码<input id="newKey" type="password" autocomplete="new-password" placeholder="至少 8 位，含大小写字母、数字和特殊字符" required></label>'+
+  '<label>确认新访问码<input id="confirmKey" type="password" autocomplete="new-password" placeholder="再次输入新访问码" required></label>'+
+  '<p class="fine">要求：至少 8 位；包含大写字母、小写字母、数字和特殊字符各一个；不能包含 guotrace 或 admin；不能与最近 5 次使用过的访问码相同。</p>'+
+  '<div class="line"><button class="primary" id="saveKey">保存并锁定</button></div>');
+ $('#saveKey').onclick=e=>run(async()=>{
+  const oldKey=$('#oldKey').value,newKey=$('#newKey').value,confirmKey=$('#confirmKey').value;
+  if(newKey!==confirmKey)throw Error('两次输入的新访问码不一致。');
+  await api('change_key',{old_key:oldKey,new_key:newKey});
+  modal.close();toast('访问码已更新，请重新登录。');lock();
+ },e.currentTarget)
+}
+function refreshSettings(){
+ const cfg=data.refresh||{mode:'interval',interval:30,schedule:[]};
+ const modeLabel={interval:'间隔模式',schedule:'定时模式',both:'间隔 + 定时'};
+ panel('刷新设置',
+  '<label>刷新模式<select id="rMode">'+opt('interval','间隔模式（每 N 分钟）',cfg.mode)+opt('schedule','定时模式（指定时间点）',cfg.mode)+opt('both','间隔 + 定时（两者结合）',cfg.mode)+'</select></label>'+
+  '<div id="rIntervalBox"'+(cfg.mode==='schedule'?' hidden':'')+'><label>间隔时间（分钟）<input id="rInterval" type="number" min="5" max="1440" value="'+esc(cfg.interval||30)+'"></label><p class="fine">每隔 N 分钟自动同步一次，范围 5-1440 分钟。</p></div>'+
+  '<div id="rScheduleBox"'+(cfg.mode==='interval'?' hidden':'')+'><label>定时时间点<input id="rSchedule" type="text" placeholder="08:00,09:00,10:00,21:00,00:00" value="'+esc((cfg.schedule||[]).join(','))+'"></label><p class="fine">支持 HH:MM 或 HH 格式，用逗号分隔。例如：08,09,10,21,00 表示每天 8点、9点、10点、21点、0点同步。</p></div>'+
+  '<p class="fine">当前模式：'+esc(modeLabel[cfg.mode]||'间隔模式')+(cfg.schedule?.length?'，定时：'+esc(cfg.schedule.join(', ')):'')+'</p>'+
+  '<div class="line"><button class="primary" id="saveRefresh">保存</button></div>');
+ function toggle(){
+  const m=$('#rMode').value;
+  $('#rIntervalBox').hidden=m==='schedule';
+  $('#rScheduleBox').hidden=m==='interval';
+ }
+ $('#rMode').onchange=toggle;toggle();
+ $('#saveRefresh').onclick=e=>run(async()=>{
+  const mode=$('#rMode').value;
+  const interval=parseInt($('#rInterval').value)||30;
+  const schedule=$('#rSchedule').value.split(',').map(s=>s.trim()).filter(Boolean);
+  await api('set_refresh',{mode,interval,schedule});
+  toast('刷新设置已保存');modal.close();await update();
+ },e.currentTarget)
+}
 async function update(quiet=false){
  const next=await api('list');
  if(quiet&&JSON.stringify(next)===JSON.stringify(data))return;
@@ -78,7 +130,8 @@ function rows(){
  const candidates=[];
  for(const a of data.accounts){
   if(filter&&a.id!==filter)continue;
-  for(const row of a.rows){
+  const src=a.rows;
+  for(const row of src){
    const p={...row,a,note:a.notes?.[row.parcel_id]||'',hidden:a.hidden?.includes(row.parcel_id)||false};
    p.followed=a.watch?.[row.parcel_id]??!!a.follow_all;
    if(p.hidden!==hiding)continue;
@@ -104,7 +157,7 @@ function render(){
  if(!all.some(a=>a.id===filter))filter='';
  for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
  $('#headline').textContent=accounts?'账号管理':map?'物流地图':'我的包裹';
- $('#meta').textContent=all.length?all.length+' 个账号　·　每 '+data.interval+' 分钟同步'+(data.busy.length?'　·　正在同步 '+data.busy.length+' 个账号':'　·　最近同步 '+(date(Math.max(...all.map(a=>a.last||0)))||'暂无')):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
+ $('#meta').textContent=all.length?all.length+' 个账号　·　'+refreshLabel(data.refresh)+(data.busy.length?'　·　正在同步 '+data.busy.length+' 个账号':'　·　最近同步 '+(date(Math.max(...all.map(a=>a.last||0)))||'暂无')):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
  $('#dashboard').hidden=accounts;$('#accounts').hidden=!accounts;
  $('#ha').hidden=!accounts;
  $('#refresh').hidden=!all.length;
@@ -128,7 +181,7 @@ function render(){
  const entries=show.map(p=>{
   const node=document.createElement('article');
   node.className='parcel';
-  node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([p.carrier,p.a.name,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
+  node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([sites[p.a.site],p.a.name,p.carrier,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
     (p.pickup_code?'<div class="pickup">取件码 <b>'+esc(p.pickup_code)+'</b></div>':'')+
     '<p>'+esc(p.pickup_station||p.latest_event||'暂无物流信息')+'</p><div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
