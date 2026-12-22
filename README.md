@@ -1,12 +1,15 @@
+## 本项目在原版基础上新增了一些个人定制功能。由于新增代码主要由 AI 辅助生成，尚未经过充分的系统测试，可能存在未知 Bug。
+## 特别感谢原作者的无私分享与开源贡献，使用前建议做好备份，并在遵循原项目许可的前提下使用和修改。
+
 <div align="center">
   <img src="custom_components/guotrace/brand/icon.png" width="72" alt="裹迹">
   <h1>裹迹 · GuoTrace</h1>
   <p>全家的包裹放在一张地图上。出门前看取件码，快递到站让音箱提醒。</p>
   <p><a href="docker/README.md#安装"><b>部署 Docker</b></a>　·　<a href="docker/README.md#接入说明"><b>接入 Home Assistant</b></a>　·　<a href="docker/automation.md#选一个蓝图"><b>设置提醒</b></a>　·　<a href="docs/start.md">原集成版</a></p>
 </div>
-<p>本项目在原版基础上新增了一些个人定制功能。由于新增代码主要由 AI 辅助生成，尚未经过充分的系统测试，可能存在未知 Bug。
-特别感谢原作者的无私分享与开源贡献，使用前建议做好备份，并在遵循原项目许可的前提下使用和修改。</p>
+
 支持 **菜鸟、淘宝、京东、拼多多、丰巢、小米快递** 多账号汇总，可按状态筛选、关注单件、添加备注和隐藏包裹。取件码、轨迹及送达预估取决于平台返回的数据。
+
 
 <p align="center">
   <a href="docker/automation.md#打开地图"><img src="docker/sidebar-example.png" width="820" alt="HA 侧边栏地图，左侧显示城市路线，右侧列出待取、派送和运输中的包裹"></a><br>
