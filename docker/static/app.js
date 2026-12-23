@@ -172,8 +172,13 @@ function render(){
  $('#refresh').textContent=data.busy.length?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
  $('#add').textContent='＋ 添加账号';
  $('#account').innerHTML=opt('','全部账号',filter)+all.map(a=>opt(a.id,a.name,filter)).join('');
- const stations=[...new Set(data.accounts.flatMap(a=>a.rows.map(r=>r.pickup_station).filter(Boolean)))].sort();
- $('#location').innerHTML=opt('','全部地点',locFilter)+stations.map(s=>opt(s,s,locFilter)).join('');
+ const prevLoc=locFilter;locFilter='';
+ const visibleRows=rows();locFilter=prevLoc;
+ const counts=new Map();
+ for(const p of visibleRows)if(p.pickup_station)counts.set(p.pickup_station,(counts.get(p.pickup_station)||0)+1);
+ const stations=[...counts.keys()].sort();
+ if(locFilter&&!counts.has(locFilter))locFilter='';
+ $('#location').innerHTML=opt('','全部地点',locFilter)+stations.map(s=>opt(s,s+'（'+counts.get(s)+' 件）',locFilter)).join('');
  const bad=all.filter(a=>a.state!=='ok'&&(!filter||a.id===filter));
  $('#alert').hidden=accounts||!bad.length;
  $('#alert').textContent=bad.map(a=>a.name+' · '+states[a.state]).join('　')+'　查看账号 →';
