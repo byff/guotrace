@@ -281,7 +281,7 @@ function versionLabel(accounts=page==='accounts'){
 function versions(){
  const info=data.updates;
  if(!info)return;
- const repo='https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/';
+ const repo='https://github.com/byff/guotrace/blob/main/docker/';
  const state=info.failed?'上次检查失败，请检查主机能否访问 GitHub。':
    info.available?'发现新版本 '+info.latest:info.checked?(info.current===info.latest?'已是最新版本':'当前版本高于远端版本'):'尚未检查';
  panel('Docker 版本更新','<div class="release"><small>当前版本 '+esc(info.current)+'</small>'+

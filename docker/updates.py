@@ -10,8 +10,8 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
 from vault import replace
 
 VERSION = json.loads((Path(__file__).parent / 'bridge/custom_components/guotrace_bridge/manifest.json').read_bytes())['version']
-SOURCE = ('https://raw.githubusercontent.com/bilezhou/homeassistant-guotrace/'
-          'docker/bridge/custom_components/guotrace_bridge/manifest.json')
+SOURCE = ('https://raw.githubusercontent.com/byff/guotrace/'
+          'main/docker/bridge/custom_components/guotrace_bridge/manifest.json')
 DAY = 86400
 
 
