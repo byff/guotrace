@@ -4,6 +4,8 @@ from collections import defaultdict
 from contextlib import suppress
 import datetime
 import hashlib
+import logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 import hmac
 import json
 import logging
@@ -49,6 +51,8 @@ class Manager:
         self.deadlines = {}
         self.jobs = {}
         self.refresh_config = self._load_refresh()
+        for aid in self.store.accounts:
+            self.deadlines[aid] = self.next_deadline(aid)
 
 
     def _load_refresh(self):
@@ -265,6 +269,8 @@ class Manager:
                 cleaned.append(f'{h:02d}:{m:02d}')
             self.refresh_config = {'mode': mode, 'interval': interval, 'schedule': sorted(set(cleaned))}
             self._save_refresh()
+            for aid in self.accounts:
+                self.deadlines[aid] = self.next_deadline(aid)
             return {'ok': True, 'config': self.refresh_config}
         if action == 'logout':
             self.sessions.pop(user, None)
@@ -353,9 +359,16 @@ class Manager:
                     with suppress(BrowserError, OSError):
                         await self.end()
             for aid in list(self.accounts):
+                if aid not in self.deadlines:
+                    self.deadlines[aid] = NOW() - 1
+                a = self.accounts[aid]
+                dl = self.deadlines.get(aid)
+                if dl is not None and dl <= NOW():
+                    logging.info('Auto-sync triggered for %s (deadline passed)', aid[:8])
                 self.schedule(aid)
 
     async def lifecycle(self, app):
+        logging.info('Startup: %d accounts, deadlines=%s', len(self.accounts), {k: v for k, v in self.deadlines.items()})
         live = {a.get('profile') for a in self.accounts.values()}
         for path in self.store.path.glob('guotrace-jd-*'):
             key = path.name.removeprefix('guotrace-jd-')
