@@ -2,6 +2,38 @@
 (()=>{
 const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const states={all:'全部',ready_for_pickup:'待取件',exception:'异常',out_for_delivery:'派送中',in_transit:'运输中',pending_shipment:'待发货',other:'其他',done:'已完成'};
+// Only translate state codes. Never pass through platform messages or account secrets.
+const syncTips=new Map([
+ ['token_refresh',['临时令牌更新未完成','等下次同步，无需反复登录']],
+ ['network',['连接异常','检查网络，等待下次同步']],
+ ['partial',['部分同步','只读到部分数据，等待下次同步']],
+ ['expired',['需重新登录','请在 Docker 原账号中核对登录状态']],
+ ['verify',['需要验证','先查看 Docker 账号管理中的平台提示']],
+ ['limit',['平台限流','自动同步已暂停，请稍后再试']],
+ ['error',['同步异常','请在 Docker 账号管理中查看原因']]
+]);
+function syncTip(a){
+ if(!a.sync_state||a.sync_state==='ok')return null;
+ return syncTips.get(a.sync_state)||syncTips.get('error')
+}
+function syncNotice(meta,accounts){
+ if(meta.account_ref!=='all'){
+  const tip=syncTip(meta);
+  if(!tip)return '';
+  const time=new Date(Number(meta.last_sync)*1000);
+  const last=meta.last_sync>0&&Number.isFinite(time.getTime())?' · 上次成功 '+time.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
+  return tip[0]+' · '+(meta.sync_enabled===false?'已关闭定时同步，请查看账号管理':tip[1])+last
+ }
+ const counts=new Map();
+ for(const {attributes:a} of accounts){
+  if(a.account_ref==='all')continue;
+  const tip=syncTip(a);
+  if(tip)counts.set(tip[0],(counts.get(tip[0])||0)+1)
+ }
+ if(!counts.size&&!meta.attention_count)return '';
+ const summary=[...counts].map(([name,n])=>name+' '+n+' 个').join('、');
+ return (summary||'有账号需要检查')+'。切换账号查看原因，或打开裹迹 → 账号管理。'
+}
 class DockerParcels extends HTMLElement {
  constructor(){super();this.attachShadow({mode:'open'});this.group='all';this.account='all';this.gen=0}
  static getStubConfig(){return {title:'我的快递',card_height:360}}
@@ -28,6 +60,7 @@ class DockerParcels extends HTMLElement {
   if(!accounts.some(r=>r.attributes.account_ref===this.account))this.account='all';
   const scoped=Object.fromEntries(all.filter(r=>r.attributes.account_ref===this.account).map(r=>[r.attributes.group,r]));
   const meta=scoped.all?.attributes||{};
+  const notice=syncNotice(meta,accounts);
   const parcels=Object.keys(states).filter(k=>k!=='all'&&(this.group==='all'||k===this.group)).flatMap(k=>scoped[k]?.attributes.parcels||[]);
   const map=this.map&&meta.has_details;
   const height=compact?Math.min(1200,Math.max(210,Number(c.card_height)||360)):0;
@@ -49,11 +82,11 @@ class DockerParcels extends HTMLElement {
   @media(max-width:850px){main{grid-template-columns:minmax(0,1fr)}aside{height:40vh}section{max-height:none}}
   </style><ha-card><header><b>${safe(c.title||'裹迹 Docker')}</b>
   ${servers.length>1?'<select id="server" aria-label="选择服务器">'+servers.map(s=>'<option '+(s===server?'selected':'')+'>'+safe(s)+'</option>').join('')+'</select>':''}
-  <select id="account" aria-label="切换账号">${accounts.map(({attributes:a})=>'<option value="'+safe(a.account_ref)+'" '+(a.account_ref===this.account?'selected':'')+'>'+safe(a.account||'全部账号')+'</option>').join('')}</select>
+  <select id="account" aria-label="切换账号">${accounts.map(({attributes:a})=>'<option value="'+safe(a.account_ref)+'" '+(a.account_ref===this.account?'selected':'')+'>'+safe(a.account||'全部账号')+(syncTip(a)?' · '+syncTip(a)[0]:'')+'</option>').join('')}</select>
   ${!compact&&meta.has_details?'<button id="map">'+(this.map?'列表':'地图')+'</button>':''}
   <a href="${safe(server)}" target="_blank" rel="noopener noreferrer">打开裹迹 ↗</a></header>
   <nav>${Object.entries(states).map(([k,v])=>'<button data-k="'+k+'" class="'+(this.group===k?'active':'')+'">'+v+' '+safe(scoped[k]?.state||0)+'</button>').join('')}</nav>
-  ${meta.attention_count||meta.sync_state&&meta.sync_state!=='ok'?'<small class="note">有账号需要检查，可能显示上次结果。请在裹迹里查看。</small>':''}
+  ${notice?'<small class="note" role="status">'+safe(notice)+'</small>':''}
   <main>${map?'<aside><div class="gt-map-count"></div><div class="gt-map-stage"><canvas></canvas><div class="gt-map-pins"></div><div class="gt-map-empty" hidden>暂无定位</div><div class="gt-map-preview" hidden></div><div class="gt-zoom"><button data-zoom="in">＋</button><button data-zoom="out">−</button><button data-zoom="fit">⌖</button></div><small class="gt-atlas">Natural Earth · city-geo</small></div><div class="gt-map-key" hidden><span>扫描节点</span><span>计划方向</span> 城市示意</div><div class="gt-map-info"></div></aside>':''}<section></section></main></ha-card>`;
   const picker=root.querySelector('#server');if(picker)picker.onchange=e=>{this.server=e.target.value;this.account=this.group='all';this.selected=null;this.draw()};
   root.querySelector('#account').onchange=e=>{this.account=e.target.value;this.group='all';this.draw()};
@@ -65,7 +98,7 @@ class DockerParcels extends HTMLElement {
    const node=document.createElement('article');
    node.innerHTML=(p.image_url&&c.show_images!==false?'<img loading="lazy" referrerpolicy="no-referrer" src="'+safe(p.image_url)+'" alt="">':'')+
       '<div><b>'+(p.followed?'★ ':'')+safe(states[p.group])+'</b> <small>'+safe([p.carrier,c.show_account!==false?p.account:''].filter(Boolean).join(' · '))+'</small><h4>'+safe(p.title)+'</h4>'+
-      (p.pickup_code&&c.show_pickup!==false?'<strong>取件码 '+safe(p.pickup_code)+'</strong>':'')+
+      (p.pickup_code&&c.show_pickup!==false?'<strong>'+(p.pickup_source==='manual'?'补录取件码 ':'取件码 ')+safe(p.pickup_code)+'</strong>':'')+
       '<small>'+safe(p.pickup_station||p.estimated_delivery||p.latest_time)+'</small>'+(this.map?'<br><button class="gt-locate">定位</button>':'')+(!compact?'<button class="summary">查看物流</button>':'')+'</div>';
    const summary=node.querySelector('.summary');if(summary)summary.onclick=()=>this.detail(p,server);
    if(map)node.onclick=e=>{if(!e.target.closest('button'))this.view?.locate(p)};
@@ -81,7 +114,7 @@ class DockerParcels extends HTMLElement {
   const path=Array.isArray(cities)?cities.map(x=>typeof x==='string'?x:x?.city||x?.name).filter(Boolean).join(' → '):'';
   const lines=[['物流状态',states[p.group]],['快递公司',p.carrier],['运单',p.masked_tracking_number],
     ['最新时间',p.latest_time],['扫描城市',path],['预计送达',p.estimated_delivery],
-    ['取件站',p.pickup_station],['取件码',this.config.show_pickup!==false&&p.pickup_code]];
+    ['取件站',p.pickup_station],[p.pickup_source==='manual'?'补录取件码':'取件码',this.config.show_pickup!==false&&p.pickup_code]];
   dialog.innerHTML='<header><b>物流摘要</b><button aria-label="关闭">✕</button></header><h4>'+safe(p.title)+'</h4>'+
     lines.filter(([,v])=>v).map(([k,v])=>'<p><small>'+k+'　</small>'+safe(v)+'</p>').join('')+
     (p.watch_id?'<label>蓝图跟踪标识<input readonly aria-label="蓝图跟踪标识" value="'+safe(p.watch_id)+'"></label><p><small>'+(p.followed?'★ 已关注':'未关注')+' · 在 Docker 的包裹详情中设置关注</small></p>':'')+
@@ -93,7 +126,7 @@ class DockerParcels extends HTMLElement {
  }
  async mount(box,entries,gen,server){
   try {
-   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.2.0');
+   const {mountMap}=await import('/guotrace_bridge/guotrace-map.js?v=0.3.0');
    if(gen!==this.gen)return;
    const map=await mountMap(box,entries,{version:1,current:()=>gen===this.gen,timestamp:t=>Date.parse(t)||0,
      dark:this.dark,size:40,selected:this.selected,save:id=>this.selected=id,details:p=>this.detail(p,server),reveal:r=>r.node?.scrollIntoView({block:'nearest'})});

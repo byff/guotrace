@@ -49,13 +49,13 @@
  <button id="lock" class="soft">锁定</button></div></header>
 <main class="wrap">
  <div class="headline"><div><h1 id="headline"></h1><p id="meta"></p></div>
- <div class="actions"><button id="ha" hidden>接入 HA</button><button id="refresh">刷新全部</button><button id="add" class="primary">添加账号</button></div></div>
+ <div class="actions"><button id="versions" hidden>版本更新</button><button id="ha" hidden>接入 HA</button><button id="refresh">刷新全部</button><button id="add" class="primary">添加账号</button></div></div>
  <div id="alert" hidden></div>
  <div id="accounts" hidden></div>
  <section id="dashboard">
  <div id="totals"></div>
  <div class="filters">
- <div class="search"><input id="search" type="search" aria-label="搜索" placeholder="搜索商品、备注、快递公司或单号"></div>
+ <div class="search"><input id="search" type="search" aria-label="搜索" autocomplete="off" placeholder="搜索商品、备注、公司、单号、驿站或取件码"></div>
  <select id="account" aria-label="账号筛选"></select>
  <select id="retention" aria-label="结束订单保留时间"><option value="0">仅未完成</option><option value="3">完成 3 天内</option><option value="7">完成 7 天内</option><option value="14" selected>完成 14 天内</option><option value="30">完成 30 天内</option><option value="-1">全部时间</option></select>
  <select id="location" aria-label="取件地点筛选"><option value="">全部地点</option></select>
@@ -64,7 +64,7 @@
  </div>
  <div id="layout"><div id="map" hidden></div><div id="list"></div></div>
  </section>
- <footer>GuoTrace &nbsp; · &nbsp; Docker 0.2.0 <span>数据保存在本机</span></footer>
+ <footer><button class="link" id="versionFoot">Docker · 检查更新</button><span>数据保存在本机</span></footer>
 </main>
 </div>
 <dialog id="modal"><header><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></header><div id="content"></div></dialog>

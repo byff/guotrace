@@ -76,6 +76,34 @@ jobs:
           python tests/ui_smoke.py
           python tests/panel_smoke.py
 
+  docker-image:
+    name: Docker image and HTTPS health
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: docker
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Start an isolated empty instance and check the packaged connector
+        run: |
+          export ADMIN_SHA256="$(openssl rand -hex 32)"
+          export COMPOSE_PROJECT_NAME="guotrace-ci-${{ github.run_id }}"
+          trap 'docker compose down -v' EXIT
+          docker compose up --build -d --wait --wait-timeout 90
+          curl --fail --silent --show-error --insecure https://127.0.0.1:18445/health > "$RUNNER_TEMP/gt-health.json"
+          python - "$RUNNER_TEMP/gt-health.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          version = json.loads(Path("bridge/custom_components/guotrace_bridge/manifest.json").read_text())["version"]
+          assert json.loads(Path(sys.argv[1]).read_text()) == {"status": "ok", "version": version}
+          PY
+          docker compose exec -T guotrace python -c 'from bridge_api import bridge_zip; import io, zipfile; z = zipfile.ZipFile(io.BytesIO(bridge_zip())); assert z.read("custom_components/guotrace_bridge/frontend/guotrace-card.js")'
+      - name: Exercise the HA app image with an isolated options file and persistent volume
+        run: bash tests/supervisor_smoke.sh
+
   package:
     name: Verify install archive
     needs: [tests, integration]

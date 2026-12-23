@@ -5,7 +5,7 @@ const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信�
 const modes={cainiao:['qr','web','cookie'],taobao:['qr','web','cookie'],jd:['web','cookie'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
 const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
 const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
-const states={ok:'同步正常',partial:'部分同步',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
+const states={ok:'同步正常',partial:'部分同步',token_refresh:'临时令牌更新未完成',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
 const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
@@ -140,22 +140,27 @@ function rows(){
    if(loc&&p.pickup_station!==loc)continue;
    const status=p.canonical_status;
    p.g=['delivered','picked_up','cancelled','returned'].includes(status)?'done':(groups[status]?status:'other');
-   p.t=stamp(p.signed_time)||stamp(p.latest_time)||stamp(p.order_time);
-   if(!hiding&&p.g==='done'&&days!==-1&&(!days||!p.t||p.t<Date.now()-days*86400000))continue;
-   if(query&&![p.title,p.note,p.carrier,p.tracking_number,p.pickup_station].some(v=>v?.toLowerCase().includes(query)))continue;
+   p.t=stamp(p.sort_time);
+   p.matches=!query||[p.title,p.note,p.carrier,p.tracking_number,p.pickup_station,p.pickup_code].some(v=>v?.toLowerCase().includes(query));
    candidates.push(p)
   }
  }
- const seen=new Set();
- return candidates.sort((a,b)=>b.t-a.t||Number(!!b.pickup_code)-Number(!!a.pickup_code)).filter(p=>{
-  const id=p.tracking_number?.toUpperCase();
-  if(!id||hiding||id.includes('*'))return true;
-  if(seen.has(id))return false;
-  seen.add(id);return true;
- }).sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
+ const seen=new Map(),unique=[];
+ for(const p of candidates.sort((a,b)=>b.t-a.t||Number(b.g==='done')-Number(a.g==='done')||Number(!!b.pickup_code)-Number(!!a.pickup_code))){
+  const id=p.tracking_number?.trim().toUpperCase();
+  if(id&&!hiding&&!id.includes('*')){
+   const prior=seen.get(id);
+   if(prior){prior.matches||=p.matches;prior.followed||=p.followed;continue}
+   seen.set(id,p)
+  }
+  unique.push(p)
+ }
+ return unique.filter(p=>p.matches&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
+  .sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
 }
 function render(){
  const accounts=page==='accounts',map=page==='map';
+ versionLabel(accounts);
  const all=data.accounts;
  if(!all.some(a=>a.id===filter))filter='';
  for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
@@ -187,7 +192,7 @@ function render(){
   const node=document.createElement('article');
   node.className='parcel';
   node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([sites[p.a.site],p.a.name,p.carrier,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
-    (p.pickup_code?'<div class="pickup">取件码 <b>'+esc(p.pickup_code)+'</b></div>':'')+
+    (p.pickup_code?'<div class="pickup">'+(p.pickup_source==='manual'?'补录取件码':'取件码')+' <b>'+esc(p.pickup_code)+'</b></div>':'')+
     (p.pickup_station?'<p class="station">'+esc(p.pickup_station)+'</p>':'<p>'+esc(p.latest_event||'暂无物流信息')+'</p>')+
     '<div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
@@ -217,18 +222,39 @@ async function showMap(entries,gen){
  }catch{if(gen===version)box.textContent='地图暂时无法加载，请刷新重试。'}
 }
 
+function ticketEditor(p){
+ if(!p.can_add_ticket||p.hidden)return '';
+ const edit=p.pickup_source==='manual';
+ return '<details class="ticket"><summary>'+(edit?'编辑补录 · 有效至 '+esc(date(p.manual_until)):'补录取件码')+'</summary>'+
+  '<form id="ticketForm" autocomplete="off"><p class="fine">保存后这件包裹会显示为待取件，最多保留 7 天。共用此网页和有 HA 明细权限的人都能看到，已开启的提醒可能触发。不会发给购物平台。</p>'+
+  '<label>取件码<input id="ticketCode" required minlength="2" maxlength="32" placeholder="例如 03-008" value="'+esc(edit?p.pickup_code:'')+'"></label>'+
+  '<label>驿站简称（选填）<input id="ticketStation" maxlength="60" placeholder="例如 小区东门" value="'+esc(p.manual_station)+'"></label>'+
+  '<div class="btns"><button class="primary">保存取件码</button>'+(edit?'<button type="button" class="danger" id="clearTicket">撤销补录</button>':'')+'</div></form></details>'
+}
 function detail(p){
  const params={id:p.entry_id,parcel:p.parcel_id};
  panel('包裹详情','<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+esc(p.title)+'</h3><small>'+esc(p.a.name)+' · '+esc(p.carrier||sites[p.a.site])+'</small></div></div>'+
  (p.tracking_number?'<button id="copy" class="soft">复制单号　'+esc(p.masked_tracking_number)+'</button>':'')+
- (p.pickup_code?'<button id="code" class="pickup">复制取件码　<b>'+esc(p.pickup_code)+'</b></button>':'')+
+ (p.pickup_code?'<button id="code" class="pickup">'+(p.pickup_source==='manual'?'复制补录码':'复制取件码')+'　<b>'+esc(p.pickup_code)+'</b></button>':'')+
  (p.pickup_station?'<p class="station">'+esc(p.pickup_station)+'</p>':'')+
  '<p>'+esc([p.estimated_delivery,p.latest_event].filter(Boolean).join(' · '))+'</p>'+
+ ticketEditor(p)+
  '<label>HA 物流提醒<select id="watch">'+opt('auto','跟随账号设置（'+(p.a.follow_all?'已关注':'未关注')+'）',p.a.watch?.[p.parcel_id]==null?'auto':'')+opt('yes','★ 关注此包裹',p.a.watch?.[p.parcel_id]===true?'yes':'')+opt('no','不关注此包裹',p.a.watch?.[p.parcel_id]===false?'no':'')+'</select></label><p class="fine">在 HA 创建「裹迹 Docker · 包裹动态提醒」，选择「只提醒已关注」。关注后从下一次物流变化开始提醒。</p>'+
  '<div class="edit"><input id="note" maxlength="100" placeholder="给这个包裹加备注" value="'+esc(p.note)+'"><button id="saveNote">保存</button><button id="hide">'+(p.hidden?'恢复':'隐藏')+'</button></div>'+
  '<div class="line"><h3>物流轨迹</h3>'+(p.tracking_number?'<button id="track" class="link">更新轨迹</button>':'')+'</div><div id="timeline"></div>');
  function trace(events){$('#timeline').innerHTML=events?.length?events.map(e=>'<div class="event"><small>'+esc([date(e.time)||e.time,e.location].filter(Boolean).join(' · '))+'</small><div>'+esc(e.text)+'</div></div>').join(''):'<p>平台尚未返回可用轨迹。</p>'}
  trace(p.timeline);
+ const form=$('#ticketForm');
+ if(form){
+  const save=(remove,button)=>run(async()=>{
+   const input=remove?{remove:true}:{code:$('#ticketCode').value,station:$('#ticketStation').value};
+   await api('ticket',{...params,...input});
+   if(form.isConnected)modal.close();
+   await update();toast(remove?'已撤销补录，恢复平台状态':'取件码已保存，可在待取件中查看')
+  },button);
+  form.onsubmit=e=>{e.preventDefault();save(false,form.querySelector('.primary'))};
+  if($('#clearTicket'))$('#clearTicket').onclick=e=>save(true,e.currentTarget)
+ }
  for(const [id,value] of [['copy',p.tracking_number],['code',p.pickup_code]]){
   if($('#'+id))$('#'+id).onclick=()=>run(async()=>{await navigator.clipboard.writeText(value);toast('已复制')})
  }
@@ -241,6 +267,43 @@ function detail(p){
  $('#hide').onclick=e=>run(async()=>{await api('hide',{...params,hidden:!p.hidden});modal.close();await update()},e.currentTarget);
  if($('#track'))$('#track').onclick=e=>run(async()=>{const el=$('#timeline');const out=await api('timeline',params);if(el.isConnected)trace(out.events);await update()},e.currentTarget)
 }
+function versionLabel(accounts=page==='accounts'){
+ const info=data.updates;
+ $('#versions').hidden=!info||(!accounts&&!info.available);
+ $('#versions').textContent=info?.available?'有新版 '+info.latest:'版本更新';
+ $('#versionFoot').textContent=info?'Docker '+info.current+' · '+(info.available?'有新版本':'检查更新'):'Docker';
+}
+function versions(){
+ const info=data.updates;
+ if(!info)return;
+ const repo='https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/';
+ const state=info.failed?'上次检查失败，请检查主机能否访问 GitHub。':
+   info.available?'发现新版本 '+info.latest:info.checked?(info.current===info.latest?'已是最新版本':'当前版本高于远端版本'):'尚未检查';
+ panel('Docker 版本更新','<div class="release"><small>当前版本 '+esc(info.current)+'</small>'+
+  '<h3 role="status">'+esc(state)+'</h3>'+
+  (info.checked?'<small>上次成功检查 '+esc(date(info.checked))+' · 远端 '+esc(info.latest)+'</small>':'')+
+  '<p>检查时，服务器会访问 GitHub 上的 Docker 版本文件，不发送账号、登录资料或包裹信息。不会自动安装或重启。</p>'+
+  '<label class="check"><input type="checkbox" id="daily" '+(info.auto?'checked':'')+'> 每天自动检查一次</label>'+
+  '<button class="primary" id="checkNow">立即检查</button>'+
+  '<p>'+(info.supervisor?'请在 HA 应用商店中更新裹迹，连接器单独更新。':'先备份数据卷和 .env，在原 Compose 项目中重新构建。连接器单独更新。')+'</p>'+
+  '<div class="btns"><a target="_blank" rel="noopener noreferrer" href="'+repo+'CHANGELOG.md">查看更新日志 ↗</a>'+
+  '<a target="_blank" rel="noopener noreferrer" href="'+repo+(info.supervisor?'DOCS.md':'automation.md#升级')+'">升级教程 ↗</a></div></div>');
+ const button=$('#checkNow'),daily=$('#daily');
+ function submit(path,payload){
+  return run(async()=>{
+   daily.disabled=true;button.textContent='正在检查…';
+   try{
+    const value=await api(path,payload);
+    if(!$('#main').hidden){data.updates=value;versionLabel()}
+   }finally{
+    if(button.isConnected&&modal.open)versions()
+   }
+  },button)
+ }
+ button.onclick=()=>submit('check_version',{});
+ daily.onchange=()=>submit('auto_version',{enabled:daily.checked})
+}
+$('#versionFoot').onclick=$('#versions').onclick=versions;
 function renderAccounts(){
  if(!data.accounts.length)return empty($('#accounts'),true);
  for(const a of data.accounts){

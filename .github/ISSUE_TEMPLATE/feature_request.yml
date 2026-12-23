@@ -1,6 +1,6 @@
-name: 功能建议
-description: 分享一个希望裹迹支持的使用场景
-title: "[建议] "
+name: Docker 版功能建议
+description: 分享一个希望 Docker 网页或配套 HA 连接器支持的场景
+title: "[Docker 建议] "
 body:
   - type: textarea
     id: situation

@@ -7,10 +7,12 @@ import time
 from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
-from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRateLimitError,
+from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRateLimitError, CainiaoTokenError,
                         CainiaoConnectionError, CainiaoError, parse_cookie_header)
 from engine.providers import create_provider_client, JdInternationalRedirect
 from engine.web_login import import_session, manual_cookie
+from engine.models import DetailRotation
+from pickup import reconcile
 from workspace import Notice
 
 
@@ -27,6 +29,9 @@ def manual(site, text):
 
 
 def failure(err):
+    # A missing temporary refresh is not a platform sign-out. Keep the usual schedule.
+    if isinstance(err, CainiaoTokenError):
+        return 'token_refresh', '临时令牌更新未完成。已保存的账号会在下次定时同步时再试，无需反复登录。'
     if isinstance(err, CainiaoVerificationRequired):
         return 'verify', '平台要求安全验证，已暂停自动同步。请在官网完成验证。'
     if isinstance(err, CainiaoRateLimitError):
@@ -66,6 +71,8 @@ def serialize(snapshot, entry):
     for item in snapshot.parcels:
         row = item.as_dict()
         row.pop('account_id', None)
+        if item.pickup_withheld:
+            row['pickup_withheld'] = True
         row['image_url'] = safe_image(row.get('image_url'))
         row['entry_id'] = entry
         rows.append(row)
@@ -106,6 +113,11 @@ async def read_account(account):
         raise Notice('账号身份发生变化，本次未保存。')
     async with http() as session:
         client = create_provider_client(session, site, creds)
+        rotation = getattr(client, 'rotation', None)
+        if isinstance(rotation, DetailRotation):
+            rotation.cursor = account.get('detail_cursor', 0)
+        else:
+            rotation = None
         if site == 'jd' and account.get('profile') and client.site == 'desktop':
             client.browser_profile = account['profile']
         # The first real list request is also the login check. Do not request it twice.
@@ -116,7 +128,12 @@ async def read_account(account):
             raise JdInternationalRedirect('domestic only')
         if snapshot.jd_order_state in ('verification', 'security_check'):
             raise CainiaoVerificationRequired()
+        issue = getattr(client, 'sync_issue', '') if site in ('taobao', 'cainiao') else ''
         if snapshot.partial and not (snapshot.parcels or snapshot.untracked_orders or snapshot.order_summary):
+            if issue == 'limited':
+                raise CainiaoRateLimitError()
+            if issue == 'token_refresh':
+                raise CainiaoTokenError()
             raise Notice('平台没有返回可核实的列表，已保留原数据。')
         if snapshot.account_id != client.account_id:
             raise Notice('返回的账号与绑定信息不符，已停止保存。')
@@ -133,6 +150,13 @@ async def read_account(account):
                   'state': 'partial' if snapshot.partial else 'ok',
                   'message': '部分页面未返回，仅显示本次读到的记录。' if snapshot.partial else '',
                   'changed': int(time.time()) if updated != creds else account.get('changed', 0)}
+        if rotation:
+            result['detail_cursor'] = rotation.cursor
+        reconcile(result, previous, rotation, snapshot.partial)
+        if snapshot.partial and issue == 'token_refresh':
+            result['message'] = '临时令牌更新未完成，已保留本次读到的记录。请等待下次同步。'
+        elif snapshot.partial and issue == 'limited':
+            result.update(state='limit', message='平台限流，已保留本次读到的记录并暂停自动同步。请稍后再试。')
         if account.get('import_hidden'):
             pending = set(account['import_hidden'])
             hidden = set(account.get('hidden', []))

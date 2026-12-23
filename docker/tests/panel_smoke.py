@@ -22,16 +22,17 @@ guotrace-docker-panel{height:100vh}</style>
 <script type="module">
 const box=document.querySelector('guotrace-docker-panel');
 const list=[{title:'折叠收纳箱',route_cities:['南京','上海','杭州'],group:'ready_for_pickup',
-  pickup_code:'示例 01',pickup_station:'示例驿站',followed:true},
+  pickup_code:'示例 01',pickup_source:'manual',pickup_station:'示例驿站',followed:true},
   {title:'笔记本',route_cities:['广州','南昌'],predicted_cities:['杭州'],group:'in_transit'},
   {title:'露营水杯',route_cities:['苏州','上海'],group:'out_for_delivery'}];
 const groups=['all','in_transit','ready_for_pickup','out_for_delivery','pending_shipment','exception','other','done'];
-window.draw=(details=true,dark=false)=>{
+window.draw=(details=true,dark=false,issue='ok')=>{
  const states={};
  for(const aid of ['all','demo']){
   for(const group of groups){
    const attrs={guotrace_docker:'https://localhost:18445',account_ref:aid,group,has_details:details};
-   if(aid==='demo')attrs.account='演示账号';
+   if(aid==='demo')Object.assign(attrs,{account:'演示账号',sync_state:issue,last_sync:1800000000,sync_enabled:true});
+   else attrs.attention_count=issue==='ok'?0:1;
    const parcels=list.map((p,i)=>({...p,account:'演示账号',parcel_id:String(i),entry_id:'demo',
     watch_id:'gt_example'+i,carrier:'示例速递'})).filter(p=>group==='all'||p.group===group);
    if(details&&group!=='all')attrs.parcels=parcels;
@@ -69,6 +70,7 @@ async def test():
             page.on("pageerror",lambda e:errors.append(str(e)))
             await page.goto("http://127.0.0.1:"+str(runner.addresses[0][1]))
             await page.wait_for_selector(".gt-pin")
+            await expect(page.locator('article strong')).to_have_text('补录取件码 示例 01')
             if os.getenv("GT_PANEL_SCREEN"):
                 await page.screenshot(path=os.environ["GT_PANEL_SCREEN"])
             await page.click("article h4")
@@ -76,6 +78,7 @@ async def test():
             await expect(page.locator("dialog")).to_have_count(0)
             await page.click(".gt-map-info button:has-text('查看物流')")
             await expect(page.locator("dialog input")).to_have_value("gt_example0")
+            await expect(page.locator("dialog")).to_contain_text("补录取件码")
             await page.keyboard.press("Escape")
             await page.select_option("#account","demo")
             await page.click("[data-k=in_transit]")
@@ -96,6 +99,22 @@ async def test():
             await expect(page.locator("section")).to_contain_text("仅显示数量")
             await page.evaluate("draw(true,true)")
             await page.wait_for_selector(".gt-pin")
+            await page.select_option("#account","all")
+            await page.set_viewport_size({"width":375,"height":760})
+            await page.evaluate("draw(false,false,'token_refresh')")
+            await expect(page.locator(".note")).to_contain_text("临时令牌更新未完成 1 个")
+            await expect(page.locator("#account option[value=demo]")).to_contain_text("临时令牌")
+            await page.select_option("#account","demo")
+            await expect(page.locator(".note")).to_contain_text("等下次同步")
+            await expect(page.locator(".note")).to_contain_text("上次成功")
+            for state, reason in [('expired','需重新登录'),('verify','需要验证'),('partial','部分同步'),
+                                  ('network','连接异常'),('limit','平台限流'),('PRIVATE','同步异常')]:
+                await page.evaluate("state=>draw(false,false,state)",state)
+                await expect(page.locator(".note")).to_contain_text(reason)
+                await expect(page.locator(".note")).not_to_contain_text("PRIVATE")
+                assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            await page.evaluate("draw(false)")
+            await expect(page.locator(".note")).to_have_count(0)
             assert not errors,errors
             await browser.close()
     finally:

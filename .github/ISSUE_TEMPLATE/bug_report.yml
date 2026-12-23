@@ -1,16 +1,18 @@
-name: 问题反馈
-description: 登录、同步、数量、仪表盘或自动化出现异常
-title: "[问题] "
+name: Docker 版问题反馈
+description: Docker 网页、账号同步、HA 连接器、地图或蓝图出现异常
+title: "[Docker] "
 body:
   - type: markdown
     attributes:
       value: |
-        请先查阅[常见问题](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/troubleshooting.md)。这里公开可见，不要贴登录信息、原始日志、接口响应或未打码截图。安全问题请看[安全反馈](https://github.com/bilezhou/homeassistant-guotrace/blob/main/SECURITY.md)。
+        当前维护 Docker 独立版及配套「裹迹 Docker」连接器。[账号状态](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#账号状态) · [提醒排查](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/automation.md#提醒排查)
+        这里公开可见，不要贴登录信息、原始日志、接口响应或未打码截图。安全问题请看[安全反馈](https://github.com/bilezhou/homeassistant-guotrace/blob/main/SECURITY.md)。
   - type: input
     id: versions
     attributes:
-      label: 裹迹版本和 Home Assistant Core 版本
-      placeholder: 例如 裹迹 0.8.0，HA 2026.2.3，HACS 安装
+      label: Docker 网页底部的版本号
+      description: 如果已接入 HA，请同时注明连接器和 HA Core 版本。容器无法启动时可写下载日期或提交号。
+      placeholder: 例如 Docker 0.2.1，仅使用网页
     validations:
       required: true
   - type: dropdown
@@ -22,8 +24,9 @@ body:
         - 扫码或重新认证
         - 包裹缺失、数量或物流状态
         - 多账号筛选或重复运单
-        - 卡片、图片或侧边栏
-        - 传感器或自动化
+        - Docker 网页或地图
+        - HA 连接器、传感器或侧边栏
+        - 蓝图或自动化
         - 其他
     validations:
       required: true
@@ -51,15 +54,14 @@ body:
     id: context
     attributes:
       label: 补充信息（选填）
-      description: 可写错误类别、件数、浏览器、屏幕宽度或脱敏后的卡片配置。请勿上传诊断原文件。
+      description: 可写错误类别、件数、浏览器、屏幕宽度，或网页与 HA 显示有何不同。
   - type: textarea
     id: feedback_log
     attributes:
-      label: 反馈日志（可选）
+      label: 账号状态（可选）
       description: |
-        管理员在「裹迹 → 取件工具 → 同步记录」展开一个账号，预览后复制文字或附上 TXT。[操作教程](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/troubleshooting.md#如何提供有用的反馈)
-        反复掉线时可只贴「登录记录」里的失败环节、结果和恢复间隔。默认不含包裹件数。不提供也能提交。请勿上传 HA 原始日志、诊断原文件或登录信息。
-      placeholder: 仅粘贴已检查的反馈日志，或留空
+        在 Docker 网页「账号管理」查看受影响账号。只需提供状态、上次成功的大概时间、下一轮是否恢复。请勿粘贴 Cookie、令牌、主机地址或账号名称。
+      placeholder: 例如 临时令牌更新未完成，上午 9 点左右成功过，下一轮已恢复
     validations:
       required: false
   - type: checkboxes
