@@ -113,6 +113,7 @@ _PICKUP_CONFIRMATIONS = (
     "快件已被取走",
     "已领取",
     "已被领取",
+    "清点包裹时代为领取",
 )
 # A signature explicitly recorded with a collection code differs from a
 # station's handoff followed by instructions to use that code later.
@@ -363,6 +364,9 @@ def normalize_status(
         return ParcelStatus.CANCELLED
     if upper_status in {"LOST", "EXCEPTION", "FAIL"} or _contains(text, _EXCEPTION_TERMS):
         return ParcelStatus.EXCEPTION
+    # 驿站清点包裹时他人代为领取，包裹已出库，不能再当待取件。
+    if _contains(text, ("清点包裹",)):
+        return ParcelStatus.PICKED_UP
 
     personal = ("本人签收", "收件人签收", "本人已签收", "收件人已签收", "已交付收件人",
                 "签收人：本人", "签收人:本人", "签收人是本人", "签收人：【本人】", "签收人：【家门口】",
