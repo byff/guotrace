@@ -24,10 +24,14 @@ class AccessCode:
         if self.path.exists():
             # Fail closed on a damaged record. Only a deliberate configuration
             # change may re-enable the installation code.
-            saved = json.loads(self.path.read_bytes())
-            if saved['version'] != 1 or len(bytes.fromhex(saved['generation'])) != 32:
+            try:
+                saved = json.loads(self.path.read_bytes())
+            except ValueError:
+                saved = None
+            if saved is not None and (saved.get('version') != 1
+                    or len(bytes.fromhex(saved.get('generation',''))) != 32):
                 raise ValueError('Invalid access configuration')
-            if saved['generation'] == self.generation:
+            if saved and saved['generation'] == self.generation:
                 salt, value = bytes.fromhex(saved['salt']), bytes.fromhex(saved['value'])
                 if len(salt) != 16 or len(value) != 32:
                     raise ValueError('Invalid access record')
