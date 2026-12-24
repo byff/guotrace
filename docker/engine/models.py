@@ -470,6 +470,21 @@ def newest_event(events: Iterable[TrackingEvent]) -> TrackingEvent | None:
 
 _LOCKER_CHANNEL = re.compile(r"^(?:【(?:自提柜|快递柜)】|\[(?:自提柜|快递柜)\])")
 
+# Extract the depot address from a handoff sentence such as
+# "您的快件已存放至云城尚品A1区5栋兔喜生活超市1号丰巢柜【自提柜】".
+_STATION_TEXT = re.compile(
+    r"(?:已存放至|已存放在|已送至|已放在|已放到|已入柜|已放入|已存入|已投放至|已投递至|已投递到|已投至)"
+    r"[，,]?\s*([^，,。！!；;【】\[\]()（）:：]{4,50}(?:驿站|超市|便利店|商店|门店|网点|丰巢柜|快递柜|菜鸟驿站|妈妈驿站|兔喜生活|代收点|自提点|自提柜|服务中心))"
+)
+
+
+def station_from_text(text: str) -> str:
+    """Pull the pickup depot name out of a provider handoff sentence."""
+    if not text:
+        return ""
+    found = _STATION_TEXT.search(text)
+    return found.group(1).strip() if found else ""
+
 
 def confirms_locker_completion(events: list[TrackingEvent], latest: TrackingEvent) -> bool:
     """A distinct final locker receipt must be later than the deposit on this waybill."""
@@ -564,6 +579,8 @@ class Parcel:
             self.latest_event = latest.text or self.latest_event
             self.latest_location = latest.location or self.latest_location
             self.latest_time = latest.time or self.latest_time
+        if not self.pickup_station:
+            self.pickup_station = station_from_text(self.latest_event)
         self.canonical_status = normalize_status(
             self.raw_status,
             self.latest_event,

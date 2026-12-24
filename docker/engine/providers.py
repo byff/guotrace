@@ -72,7 +72,7 @@ from .const import (
 )
 from .models import (
     COMPLETED_STATUSES, DetailRotation, Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent,
-    _parse_event_time, newest_event, normalize_status,
+    _parse_event_time, newest_event, normalize_status, station_from_text,
 )
 from .web_login import LOGIN_PAGES, SessionImportError, validate_jd_hk_pair
 
@@ -1381,7 +1381,9 @@ class FengchaoClient(BaseProvider):
         cabinets = _list(_mapping(payload.get("data")).get("cabinets"))
         parcels: list[Parcel] = []
         for cabinet in cabinets:
-            station = _first(cabinet, ("address", "cabinetName")) or "丰巢快递柜"
+            station = _first(cabinet, ("address", "cabinetName")) \
+                or station_from_text(_first(cabinet, ("desc", "remark", "address"))) \
+                or "丰巢快递柜"
             for box in _list(cabinet.get("boxes")):
                 for raw in _list(box.get("packages")):
                     tracking = _first(raw, ("expressId", "mailNo", "trackingNumber"))
