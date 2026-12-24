@@ -29,10 +29,51 @@ async def check():
             await page.goto('https://127.0.0.1:19274/')
             await page.wait_for_selector('#password')
             await snap('gate')
+            await expect(page.locator('#idle')).to_have_value('60')
+            await expect(page.locator('#customIdle')).to_be_hidden()
+            await page.set_viewport_size({'width':360,'height':760})
+            await page.select_option('#idle','custom')
+            await page.fill('#idleMinutes','180')
+            await expect(page.locator('#idleHint')).to_contain_text('私人设备')
+            assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
             await page.fill('#password',key)
-            await page.click('#unlock button')
+            await page.click('[data-reveal=password]')
+            await expect(page.locator('#password')).to_have_attribute('type','text')
+            await page.click('[data-reveal=password]')
+            await page.click('#unlock button[type=submit]')
             await page.wait_for_selector('.empty')
+            await page.wait_for_selector('#accessForm')
+            await snap('first-login')
+            await expect(page.locator('#currentKey')).to_have_count(0)
+            key=secrets.token_urlsafe(12)
+            await page.fill('#newKey',key)
+            await page.fill('#confirmKey','mismatch')
+            await page.click('#accessForm .primary')
+            await expect(page.locator('#accessError')).to_contain_text('不一致')
+            await page.fill('#confirmKey',key)
+            await page.click('#accessForm .primary')
+            await expect(page.locator('#modal')).not_to_be_visible()
+            await page.click('#security')
+            await expect(page.locator('#currentKey')).to_be_visible()
+            await page.click('#later')
+            assert next(iter(m.sessions.values())).idle == 180*60
+            current=(await page.context.cookies())[0]
+            assert current["httpOnly"] and current["secure"] and current['expires']>0
+            # Reopen using the private device cookie. Never write it to a test artifact.
+            resumed=await browser.new_context(ignore_https_errors=True,
+                storage_state={'cookies':[current],'origins':[]})
+            another=await resumed.new_page()
+            await another.goto('https://127.0.0.1:19274/')
+            await another.wait_for_selector('.empty', timeout=6500)
+            await resumed.close()
+            await page.set_viewport_size({'width':1280,'height':850})
             await snap('empty')
+            await page.goto('about:blank')
+            await page.goto('https://127.0.0.1:19274/#bridge')
+            await page.wait_for_selector('#haCreate')
+            await expect(page.locator('a[href="/ha-bridge.zip"]')).to_contain_text('下载')
+            await page.click('#close')
+            await page.click('[data-page=list]')
             with patch('updates.latest_version',return_value='1.10.0') as fetch:
                 await page.click('#versionFoot')
                 await expect(page.locator('#daily')).not_to_be_checked()
@@ -111,11 +152,69 @@ async def check():
             await page.click('#close')
             await page.wait_for_timeout(200)
             await page.unroute("**/api/{begin,frame,close}",mock)
+            # A failed bind consumes the workspace. Do not overwrite its cause with a late frame.
+            events=[]
+            async def authorized(route):
+                action=route.request.url.split('/')[-1]
+                events.append(action)
+                if action=='begin':
+                    return await route.fulfill(json={'token':'mock-jd'})
+                if action=='frame':
+                    return await route.fulfill(json={'stage':'authorized','url':'order.jd.com'})
+                return await route.fulfill(status=422,json={'workspace_ended':True,'error':'未能核实国内订单列表。'})
+            await page.route('**/api/{begin,frame,save}',authorized)
+            await page.click('#add')
+            await page.select_option('#site','jd')
+            await page.fill('#name','京东测试')
+            await page.click('#start')
+            await expect(page.locator('#loading')).to_contain_text('已收到京东登录授权')
+            await page.click('#commit')
+            await page.wait_for_selector('#backToLogin')
+            await page.wait_for_timeout(1750)
+            await expect(page.locator('#status')).to_contain_text('未能核实国内订单列表')
+            await expect(page.locator('#retry')).to_have_count(0)
+            await page.click('#backToLogin')
+            await expect(page.locator('#site')).to_have_value('jd')
+            await expect(page.locator('#name')).to_have_value('京东测试')
+            assert events==['begin','frame','save'],events
+            await page.click('#close')
+            await page.unroute('**/api/{begin,frame,save}',authorized)
+            # A recoverable pre-confirmation error must leave the original login usable.
+            async def bind_success(route):
+                action=route.request.url.split('/')[-1]
+                events.append(action)
+                if action=='begin':
+                    return await route.fulfill(json={'width':1220,'height':790,'token':'mock-'+platform})
+                if action=='frame':
+                    if platform=='jd':
+                        return await route.fulfill(json={'stage':'authorized','url':'order.jd.com'})
+                    return await route.fulfill(json={'image':base64.b64encode(buf.getvalue()).decode(),
+                                                     'url':'mobile.yangkeduo.com'})
+                if platform=='pdd' and events.count('save')==1:
+                    return await route.fulfill(status=422,json={'error':'请先在手机上确认'})
+                return await route.fulfill(json={'count':0})
+            await page.route('**/api/{begin,frame,save}',bind_success)
+            for platform in ('jd','pdd'):
+                events.clear()
+                await page.click('#add')
+                await page.select_option('#site',platform)
+                await page.click('#start')
+                await page.click('#commit')
+                if platform=='pdd':
+                    await expect(page.locator('#status')).to_contain_text('请先在手机上确认')
+                    await expect(page.locator('#frame')).to_be_visible()
+                    await expect(page.locator('#backToLogin')).to_have_count(0)
+                    await page.click('#commit')
+                await expect(page.locator('#modal')).not_to_be_visible()
+                await expect(page.locator('#toast')).to_contain_text('账号已保存')
+                assert events.count('begin')==1 and events.count('save')==(1 if platform=='jd' else 2)
+            await page.unroute('**/api/{begin,frame,save}',bind_success)
             await page.set_viewport_size({'width':1280,'height':850})
             parcels=[]
             for i,status in enumerate((ParcelStatus.READY_FOR_PICKUP, ParcelStatus.IN_TRANSIT,ParcelStatus.OUT_FOR_DELIVERY)):
                 p=Parcel('sample','样例账号','TEST00000'+str(i),title=['帆布通勤包','便携蓝牙音箱','马克杯'][i],canonical_status=status,
-                    pickup_code='A-01',carrier='示例速递',latest_location='杭州市',latest_event='快件已到达杭州市转运中心',
+                    pickup_code='A-01' if i==0 else '',carrier='示例速递',latest_location='杭州市',
+                    latest_event=['已送至小区东门驿站，请及时取件','快件到达杭州转运中心','快递员正在派送'][i],
                     timeline=[TrackingEvent(text='快件到达杭州市',location='杭州市'),TrackingEvent(text='上海市已发出',location='上海市')])
                 parcels.append(p)
             rows=serialize(ParcelSnapshot('sample','样例账号',parcels,''),'demo')
@@ -124,6 +223,11 @@ async def check():
             await page.wait_for_selector('.parcel')
             await snap('parcels')
             await page.set_viewport_size({'width':375,'height':810})
+            await expect(page.locator('#account')).not_to_be_visible()
+            await page.click('#moreFilters')
+            await expect(page.locator('#account')).to_be_visible()
+            await page.click('#moreFilters')
+            await snap('mobile-pickup')
             await page.click('.parcel:has-text("便携蓝牙音箱") .link')
             await page.click('.ticket summary')
             await page.fill('#ticketCode','03-008')
@@ -137,6 +241,10 @@ async def check():
             await expect(page.locator('.parcel')).to_have_count(1)
             await expect(page.locator('.parcel .pickup')).to_contain_text('补录取件码')
             await expect(page.locator('.parcel')).to_contain_text('示例东门')
+            await page.context.grant_permissions(['clipboard-read','clipboard-write'])
+            await page.click('.parcel .pickup')
+            await expect(page.locator('#modal')).not_to_be_visible()
+            assert await page.evaluate('navigator.clipboard.readText()')=='03-008'
             await page.click('.parcel .link')
             await page.click('.ticket summary')
             await expect(page.locator('#ticketCode')).to_have_value('03-008')
@@ -156,6 +264,12 @@ async def check():
             await page.click('#hidden')
             await expect(page.locator('.parcel')).to_have_count(1)
             await page.click('#hidden')
+            await page.select_option('#retention','7')
+            await page.click('#followed')
+            await expect(page.locator('.parcel')).to_have_count(0)
+            await page.click('.empty button')
+            await expect(page.locator('#retention')).to_have_value('7')
+            await expect(page.locator('.parcel')).to_have_count(2)
             await page.click('[data-page=accounts]')
             m.deadlines['demo']=float('inf')
             m.store.put('demo',dict(m.accounts['demo'],state='token_refresh',enabled=True))
@@ -174,15 +288,36 @@ async def check():
             await page.wait_for_selector('.gt-pin')
             await page.click('.parcel .gt-locate')
             await snap('map')
-            for width in [375,390,768,1400]:
+            for width in [320,375,390,768,1400]:
                 await page.set_viewport_size({'width':width,'height':844})
                 for tab in ['list','accounts','map']:
                     await page.click('[data-page='+tab+']')
                     await page.wait_for_timeout(120)
                     assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),(width,tab)
+                    assert await page.evaluate('[...document.querySelectorAll(".actions button:not([hidden])")].every(b=>b.scrollWidth<=b.clientWidth+1)'),(width,tab)
                     if width==390:await snap('mobile-'+tab)
             await page.click('#lock')
             await page.wait_for_selector('#gate')
+            await expect(page.locator('#idle')).to_have_value('60')
+            assert not m.sessions
+            await page.fill('#password',key)
+            await page.click('#unlock button[type=submit]')
+            await page.wait_for_selector('#main')
+            await expect(page.locator('#accessForm')).to_have_count(0)
+            await page.click('#security')
+            await page.fill('#currentKey',key)
+            await page.fill('#newKey','new-code-demo')
+            await page.fill('#confirmKey','new-code-demo')
+            await page.click('#accessForm .primary')
+            await expect(page.locator('#modal')).not_to_be_visible()
+            assert next(iter(m.sessions.values())).idle == 3600
+            assert (await page.context.cookies())[0]['expires'] == -1
+            await page.click('#versionFoot')
+            await page.wait_for_selector('#daily')
+            next(iter(m.sessions.values())).expires=0
+            await page.click('#checkNow')
+            await page.wait_for_selector('#gate')
+            await expect(page.locator('#modal')).not_to_be_visible()
             assert not errors,errors
             await browser.close()
         await runner.cleanup()

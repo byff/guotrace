@@ -5,7 +5,7 @@ blueprint:
     首次载入、未知状态和离线恢复会跳过。默认在 Home Assistant 中保留一条最新提醒，
     可以把动作改为手机通知。每个账号分别创建自动化，跨账号的同一运单可能重复提醒。
   domain: automation
-  source_url: https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/bridge/custom_components/guotrace_bridge/blueprints/pickup_reminder.yaml
+  source_url: https://github.com/bilezhou/guotrace-docker/blob/main/custom_components/guotrace_bridge/blueprints/pickup_reminder.yaml
   homeassistant:
     min_version: 2026.2.3
   input:

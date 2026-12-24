@@ -10,30 +10,56 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const stamp=v=>typeof v==='number'?v*1000: Date.parse(v)||0;
 const date=v=>stamp(v)?new Date(stamp(v)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
 const opt=(v,t,s)=>'<option value="'+esc(v)+'" '+(v===s?'selected':'')+'>'+esc(t)+'</option>';
-function refreshLabel(cfg){
- if(!cfg)return '刷新：默认间隔';
- const mode={interval:'间隔',schedule:'定时',both:'间隔+定时'}[cfg.mode]||'间隔';
- let parts=[mode];
- if(cfg.mode!=='schedule'&&cfg.interval)parts.push('每 '+cfg.interval+' 分钟');
- if(cfg.schedule?.length)parts.push('定时 '+cfg.schedule.join(', '));
- return '刷新：'+parts.join('，');
-}
 let data={accounts:[],busy:[]},page='list',group='all',hiding=false,locFilter='',filter='',view=null,selected=null,version=0;
-let token='',poll,timer,flowGeneration=0;
+let token='',poll,timer,flowGeneration=0,followed=false;
 const modal=$('#modal'),content=$('#content');
+let expiryTimer,expiresAt=0,lastActivity=0;
+const idleMinutes=()=>Number($('#idle').value==='custom'?$('#idleMinutes').value:$('#idle').value);
+function idleHelp(){
+ const custom=$('#idle').value==='custom';
+ $('#customIdle').hidden=!custom;
+ $('#idleMinutes').disabled=!custom;
+ $('#idleHint').textContent=idleMinutes()>60
+   ?'仅在私人设备上选择。关闭浏览器后仍可能保持解锁，最长 30 天。重启服务后需重新输入访问码。'
+   :'仅限本次浏览器会话。在共用设备上请使用短时锁定。'
+}
+$('#idle').onchange=$('#idleMinutes').oninput=idleHelp;
+function checkExpiry(){
+ clearTimeout(expiryTimer);
+ if(!expiresAt)return;
+ const ms=expiresAt-Date.now();
+ if(ms>0)expiryTimer=setTimeout(checkExpiry,Math.min(ms,86400000));
+ else if(AbortSignal.timeout)api('session_status',{},AbortSignal.timeout(5000)).catch(()=>lock());
+ else lock()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkExpiry()});
+function active(e){
+ if(!e.isTrusted||$('#main').hidden||e.target.closest?.('#lock')||Date.now()-lastActivity<60000)return;
+ lastActivity=Date.now();
+ api('activity').catch(()=>{})
+}
+for(const event of ['click','keydown'])document.addEventListener(event,active,true);
 function toast(msg){(modal.open?modal:document.body).append($('#toast'));clearTimeout(timer);$('#toast').textContent=msg;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,5500)}
 function lock(){
+ clearTimeout(expiryTimer);expiresAt=0;
+ $('#idle').value='60';$('#idleMinutes').value='';idleHelp();
  $('#main').hidden=true;$('#gate').hidden=false;$('#password').value='';$('#password').focus();
- view?.dispose();view=null;data={accounts:[],busy:[]};selected=null;filter='';group='all';hiding=false;
+ view?.dispose();view=null;data={accounts:[],busy:[]};selected=null;filter='';locFilter='';group='all';hiding=false;
  for(const id of ['map','list','totals','accounts','account','alert','meta'])$('#'+id).replaceChildren();
- $('#search').value='';
+ $('#search').value='';followed=false;$('#accessHelp').open=false;
+ $('.filters').classList.remove('expanded');$('#moreFilters').textContent='筛选';$('#moreFilters').setAttribute('aria-expanded','false');
+ $('#password').type='password';const reveal=$('[data-reveal=password]');reveal.textContent='显示';reveal.setAttribute('aria-pressed','false');
  if(modal.open)modal.close();
 }
 async function api(path,payload={},signal){
  const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-GuoTrace':'1'},body:JSON.stringify(payload),cache:'no-store',signal});
  if(r.status===401){lock();throw Error('请先输入访问码。')}
+ if(r.ok&&r.headers.has('X-GuoTrace-Remaining')){
+  expiresAt=Date.now()+1000*Math.max(1,Number(r.headers.get('X-GuoTrace-Remaining')));
+  checkExpiry()
+ }
  const value=await r.json();
- if(!r.ok)throw Object.assign(Error(value.error||'操作未完成。'),{status:r.status});
+ if(!r.ok)throw Object.assign(Error(value.error||'操作未完成。'),{status:r.status,ended:value.workspace_ended===true});
  return value
 }
 async function run(action,button){
@@ -54,31 +80,43 @@ async function stopFlow(){
 }
 modal.addEventListener('close',()=>{document.body.append($('#toast'));stopFlow();content.replaceChildren();modal.className=''});
 $('#close').onclick=()=>modal.close();
-$('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
- await api('unlock',{key:$('#password').value});$('#password').value='';await update();
-},$('#unlock button'))};
-$('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
-$('#key').onclick=()=>settingsMenu();
-function settingsMenu(){
- panel('设置',
-  '<div class="line settings-nav"><button class="primary" id="goChangeKey">修改访问码</button><button id="goRefresh">刷新设置</button></div>');
- $('#goChangeKey').onclick=()=>changeKey();
- $('#goRefresh').onclick=()=>refreshSettings();
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-reveal]');
+ if(!button)return;
+ const input=document.getElementById(button.dataset.reveal),show=input.type==='password';
+ input.type=show?'text':'password';button.textContent=show?'隐藏':'显示';
+ button.setAttribute('aria-pressed',String(show))
+});
+function changeAccess(proof){
+ const field=(id,label,old=false)=>'<label for="'+id+'">'+label+'</label><div class="secret"><input type="password" id="'+id+'" required maxlength="128" autocomplete="'+(old?'current':'new')+'-password"><button type="button" data-reveal="'+id+'" aria-pressed="false">显示</button></div>';
+ panel(proof?'设置自己的访问码':'修改访问码',
+  '<form id="accessForm">'+(proof?'<p>已用初始码解锁。换成好记的长口令，下次就能直接使用。</p>':field('currentKey','当前访问码',true))+
+  field('newKey','新访问码')+'<small>至少 6 位，建议使用 12 位以上的独立口令。</small>'+
+  field('confirmKey','再次输入新访问码')+
+  '<p class="fine">保存后，其他浏览器需要重新解锁。快递账号和 HA 连接保持不变。</p>'+
+  '<p id="accessError" role="alert" hidden></p><div class="btns"><button type="button" id="later">'+(proof?'下次再说':'取消')+'</button><button type="submit" class="primary">保存访问码</button></div></form>');
+ const form=$('#accessForm'),error=$('#accessError');
+ $('#later').onclick=()=>modal.close();
+ $(proof?'#newKey':'#currentKey').focus();
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  const save=form.querySelector('[type=submit]'),key=$('#newKey').value;
+  if(save.disabled)return;
+  const warn=(msg,selector)=>{error.hidden=false;error.textContent=msg;$(selector)?.focus()};
+  if([...key].length<6||key.trim()!==key)return warn('至少输入 6 位，首尾不要留空格。','#newKey');
+  if(key!==$('#confirmKey').value)return warn('两次输入的访问码不一致。','#confirmKey');
+  error.hidden=true;save.disabled=true;save.textContent='保存中…';
+  try{
+   await api('change_access',{new_key:key,...(proof?{setup_token:proof}:{current:$('#currentKey').value})});
+   if(form.isConnected)modal.close();
+   toast('访问码已更新，下次请使用新访问码。')
+  }catch(err){
+   if(form.isConnected)warn(err.message||'保存失败，请检查连接。',proof?'#newKey':'#currentKey')
+  }finally{save.disabled=false;save.textContent='保存访问码'}
+ }
 }
-function changeKey(){
- panel('修改访问码',
-  '<label>当前访问码<input id="oldKey" type="password" autocomplete="current-password" placeholder="请输入当前访问码" required></label>'+
-  '<label>新访问码<input id="newKey" type="password" autocomplete="new-password" placeholder="至少 8 位，含大小写字母、数字和特殊字符" required></label>'+
-  '<label>确认新访问码<input id="confirmKey" type="password" autocomplete="new-password" placeholder="再次输入新访问码" required></label>'+
-  '<p class="fine">要求：至少 8 位；包含大写字母、小写字母、数字和特殊字符各一个；不能包含 guotrace 或 admin；不能与最近 5 次使用过的访问码相同。</p>'+
-  '<div class="line"><button class="primary" id="saveKey">保存并锁定</button></div>');
- $('#saveKey').onclick=e=>run(async()=>{
-  const oldKey=$('#oldKey').value,newKey=$('#newKey').value,confirmKey=$('#confirmKey').value;
-  if(newKey!==confirmKey)throw Error('两次输入的新访问码不一致。');
-  await api('change_key',{old_key:oldKey,new_key:newKey});
-  modal.close();toast('访问码已更新，请重新登录。');lock();
- },e.currentTarget)
-}
+$('#security').onclick=()=>changeAccess();
+$('#refreshCfg').onclick=()=>refreshSettings();
 function refreshSettings(){
  const cfg=data.refresh||{mode:'interval',interval:30,schedule:[]};
  const modeLabel={interval:'间隔模式',schedule:'定时模式',both:'间隔 + 定时'};
@@ -102,12 +140,24 @@ function refreshSettings(){
   toast('刷新设置已保存');modal.close();await update();
  },e.currentTarget)
 }
+$('#unlock').onsubmit=e=>{e.preventDefault();run(async()=>{
+ const result=await api('unlock',{key:$('#password').value,idle_minutes:idleMinutes()});
+ $('#password').value='';lastActivity=Date.now();
+ const bridge=location.hash==='#bridge';
+ await update();
+ if(result.setup_token&&!bridge&&!modal.open)changeAccess(result.setup_token)
+},$('#unlock button[type=submit]'))};
+$('#lock').onclick=()=>run(async()=>{await api('logout');lock()});
 async function update(quiet=false){
  const next=await api('list');
  if(quiet&&JSON.stringify(next)===JSON.stringify(data))return;
  data=next;
  $('#gate').hidden=true;$('#main').hidden=false;
- render()
+ render();
+ if(location.hash==='#bridge'){
+  history.replaceState(null,'',location.pathname+location.search);
+  nav('accounts');$('#ha').click()
+ }
 }
 function nav(next){
  page=next;selected=null;render();
@@ -116,14 +166,23 @@ function nav(next){
 for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>nav(b.dataset.page);
 $('#account').onchange=e=>{filter=e.target.value;group='all';render()};
 $('#location').onchange=e=>{locFilter=e.target.value;group='all';render()};
+$('#moreFilters').onclick=e=>{
+ const expanded=$('.filters').classList.toggle('expanded');
+ e.currentTarget.setAttribute('aria-expanded',String(expanded));
+ e.currentTarget.textContent=expanded?'收起':'筛选'
+};
 $('#search').oninput=()=>{group='all';render()};
 $('#retention').value=localStorage.getItem('gt.days')||'14';
 $('#retention').onchange=e=>{localStorage.setItem('gt.days',e.target.value);group='all';render()};
-$('#hidden').onclick=()=>{hiding=!hiding;group='all';render()};
+$('#hidden').onclick=()=>{hiding=!hiding;followed=false;group='all';render()};
+$('#followed').onclick=()=>{followed=!followed;group='all';render()};
 $('#add').onclick=()=>add();
-$('#refresh').onclick=e=>run(()=>sync(page==='accounts'?'':filter),e.currentTarget);
+$('#refresh').onclick=()=>run(()=>sync(page==='accounts'?'':filter));
 async function sync(id){
- const {started}=await api('sync',{id});toast('已开始同步 '+started+' 个账号');await update()
+ const refresh=$('#refresh');refresh.disabled=true;
+ try{
+  const {started}=await api('sync',{id});toast('已开始同步 '+started+' 个账号');await update()
+ }finally{refresh.disabled=page!=='accounts'&&filter?data.busy.includes(filter):data.busy.length>0}
 }
 function rows(){
  const query=$('#search').value.toLowerCase().trim();
@@ -132,8 +191,7 @@ function rows(){
  const candidates=[];
  for(const a of data.accounts){
   if(filter&&a.id!==filter)continue;
-  const src=a.rows;
-  for(const row of src){
+  for(const row of a.rows){
    const p={...row,a,note:a.notes?.[row.parcel_id]||'',hidden:a.hidden?.includes(row.parcel_id)||false};
    p.followed=a.watch?.[row.parcel_id]??!!a.follow_all;
    if(p.hidden!==hiding)continue;
@@ -155,7 +213,7 @@ function rows(){
   }
   unique.push(p)
  }
- return unique.filter(p=>p.matches&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
+ return unique.filter(p=>p.matches&&(!followed||p.followed)&&(hiding||p.g!=='done'||days===-1||(days&&p.t>=Date.now()-days*86400000)))
   .sort((a,b)=>Object.keys(groups).indexOf(a.g)-Object.keys(groups).indexOf(b.g)||b.t-a.t)
 }
 function render(){
@@ -164,12 +222,19 @@ function render(){
  const all=data.accounts;
  if(!all.some(a=>a.id===filter))filter='';
  for(const b of document.querySelectorAll('[data-page]'))b.classList.toggle('active',page===b.dataset.page);
- $('#headline').textContent=accounts?'账号管理':map?'物流地图':'我的包裹';
- $('#meta').textContent=all.length?all.length+' 个账号　·　'+refreshLabel(data.refresh)+(data.busy.length?'　·　正在同步 '+data.busy.length+' 个账号':'　·　最近同步 '+(date(Math.max(...all.map(a=>a.last||0)))||'暂无')):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
+ $('#headline').textContent=accounts?'账号管理':map?'物流地图':hiding?'已隐藏包裹':followed?'已关注包裹':'我的包裹';
+ const scope=all.filter(a=>accounts||!filter||a.id===filter);
+ $('.actions').classList.toggle('manage',accounts);
+ $('#moreFilters').classList.toggle('active',!!(filter||followed||hiding||$('#retention').value!=='14'));
+ const busy=scope.filter(a=>data.busy.includes(a.id)).length;
+ const recent=date(Math.max(0,...scope.map(a=>a.last||0)));
+ const summary=scope.length===1?(filter&&!accounts?scope[0].name:scope[0].enabled?'每 '+data.interval+' 分钟同步':'自动同步已暂停'):scope.length+' 个账号';
+ $('#meta').textContent=all.length?summary+' · '+(busy?'正在同步 '+busy+' 个账号':recent?'最近同步 '+recent:'暂无同步记录'):'支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递';
  $('#dashboard').hidden=accounts;$('#accounts').hidden=!accounts;
  $('#ha').hidden=!accounts;
  $('#refresh').hidden=!all.length;
- $('#refresh').textContent=data.busy.length?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
+ $('#refresh').textContent=busy?'同步中…':filter&&!accounts?'刷新当前账号':'刷新全部';
+ $('#refresh').disabled=busy>0;
  $('#add').textContent='＋ 添加账号';
  $('#account').innerHTML=opt('','全部账号',filter)+all.map(a=>opt(a.id,a.name,filter)).join('');
  const prevLoc=locFilter;locFilter='';
@@ -179,17 +244,22 @@ function render(){
  const stations=[...counts.keys()].sort();
  if(locFilter&&!counts.has(locFilter))locFilter='';
  $('#location').innerHTML=opt('','全部地点',locFilter)+stations.map(s=>opt(s,s+'（'+counts.get(s)+' 件）',locFilter)).join('');
- const bad=all.filter(a=>a.state!=='ok'&&(!filter||a.id===filter));
+ const bad=scope.filter(a=>a.state!=='ok');
  $('#alert').hidden=accounts||!bad.length;
- $('#alert').textContent=bad.map(a=>a.name+' · '+states[a.state]).join('　')+'　查看账号 →';
+ $('#alert').textContent=bad.length>1?bad.length+' 个账号需要处理，当前保留上次记录　查看账号 →':bad.map(a=>a.name+' · '+(states[a.state]||'需检查')).join('')+'　查看账号 →';
  $('#alert').onclick=()=>nav('accounts');
- $('#hidden').classList.toggle('active',hiding);$('#hidden').textContent=hiding?'返回包裹':'已隐藏';
+ const hiddenCount=scope.reduce((n,a)=>n+a.rows.filter(p=>a.hidden?.includes(p.parcel_id)).length,0);
+ $('#hidden').classList.toggle('active',hiding);$('#hidden').textContent=hiding?'返回包裹':'已隐藏 '+hiddenCount;
+ $('#hidden').setAttribute('aria-pressed',String(hiding));
+ $('#followed').hidden=hiding;$('#followed').classList.toggle('active',followed);
+ $('#followed').textContent=(followed?'★':'☆')+' 只看关注';$('#followed').setAttribute('aria-pressed',String(followed));
  view?.dispose();view=null;version++;
  $('#map').replaceChildren();$('#list').replaceChildren();$('#accounts').replaceChildren();
  if(accounts){renderAccounts();return}
  const list=rows();
  $('#totals').innerHTML=Object.entries(groups).map(([k,v])=>'<button class="total '+(k===group?'active':'')+'" data-group="'+k+'"><span>'+v+'</span><strong>'+list.filter(p=>k==='all'||p.g===k).length+'</strong></button>').join('');
  for(const el of document.querySelectorAll('.total'))el.onclick=()=>{group=el.dataset.group;render()};
+ $('[data-group=ready_for_pickup]').classList.toggle('available',list.some(p=>p.g==='ready_for_pickup'));
  const show=list.filter(p=>group==='all'||p.g===group);
  $('#layout').classList.toggle('split',map);$('#map').hidden=!map;
  if(!show.length)empty($('#list'),!all.length);
@@ -197,10 +267,11 @@ function render(){
   const node=document.createElement('article');
   node.className='parcel';
   node.innerHTML='<div class="pair">'+photo(p)+'<div class="desc">'+tag(p)+'<h3>'+(p.followed?'★ ':'')+esc(p.note||p.title)+'</h3><small>'+esc([sites[p.a.site],p.a.name,p.carrier,p.masked_tracking_number].filter(Boolean).join(' · '))+'</small></div></div>'+
-    (p.pickup_code?'<div class="pickup">'+(p.pickup_source==='manual'?'补录取件码':'取件码')+' <b>'+esc(p.pickup_code)+'</b></div>':'')+
-    (p.pickup_station?'<p class="station">'+esc(p.pickup_station)+'</p>':'<p>'+esc(p.latest_event||'暂无物流信息')+'</p>')+
-    '<div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
+    (p.pickup_code?'<button class="pickup"><span>'+(p.pickup_source==='manual'?'补录取件码':'取件码')+'</span><b>'+esc(p.pickup_code)+'</b><span>复制</span></button>':'')+
+    (p.pickup_station?'<p class="station">'+esc(p.pickup_station)+'</p>':'<p>'+esc(p.latest_event||'暂无物流信息')+'</p>')+'<div class="line"><small>'+esc(date(p.latest_time))+'</small>'+(map?'<button class="gt-locate">定位</button>':'')+'<button class="link">查看物流 ›</button></div>';
   node.querySelector('.link').onclick=e=>{e.stopPropagation();detail(p)};
+  const ticket=node.querySelector('.pickup');
+  if(ticket)ticket.onclick=()=>copyText(p.pickup_code,ticket.querySelector('b'));
   node.onclick=e=>{if(!e.target.closest('button'))map?view?.locate(p):detail(p)};
   $('#list').append(node);
   return {id:p.entry_id+':'+p.parcel_id,title:p.note||p.title,parcel:p,node,image:p.image_url,eta:p.estimated_delivery}
@@ -215,8 +286,17 @@ function tag(p){
  return '<div class="line"><span class="badge '+p.g+'">'+(labels[p.canonical_status]||'其他')+'</span>'+(!p.a.enabled||!['ok','partial'].includes(p.a.state)?'<small>上次记录</small>':'')+'</div>'
 }
 function empty(node,first){
- node.innerHTML='<section class="empty"><svg viewBox="0 0 500 300"><use href="#scene"/></svg><h2>'+(first?'把第一个账号接进来':'这里暂时没有包裹')+'</h2><p>'+(first?'连接已有购物或快递账号，自动同步包裹和取件信息。':'换个筛选条件，或稍后再同步。')+'</p><button class="primary">'+(first?'添加账号':'清除筛选')+'</button></section>';
- node.querySelector('button').onclick=()=>{if(first)add();else{filter='';hiding=false;group='all';$('#search').value='';$('#retention').value='-1';render()}}
+ const title=first?'把第一个账号接进来':$('#search').value.trim()?'没有匹配的包裹':group!=='all'?'暂无「'+groups[group]+'」包裹':hiding?'没有隐藏的包裹':followed?'暂无已关注的包裹':'这里暂时没有包裹';
+ const hint=first?'连接已有购物或快递账号，自动同步包裹和取件信息。':followed?'在包裹详情里选择「关注此包裹」，即可在这里查看。':'可以切换账号或调整已完成订单的显示时间。';
+ node.innerHTML='<section class="empty"><svg viewBox="0 0 500 300"><use href="#scene"/></svg><h2>'+title+'</h2><p>'+hint+'</p><button class="primary">'+(first?'添加账号':'清除筛选')+'</button></section>';
+ node.querySelector('button').onclick=()=>{if(first)add();else{filter='';hiding=followed=false;group='all';$('#search').value='';render()}}
+}
+async function copyText(value,element){
+ try{await navigator.clipboard.writeText(value);toast('已复制')}
+ catch{
+  if(!element)return toast('无法复制，请允许浏览器使用剪贴板。');
+  getSelection()?.selectAllChildren(element);toast('已选中取件码，请长按或按 Ctrl+C 复制。')
+ }
 }
 async function showMap(entries,gen){
  const box=$('#map');
@@ -261,7 +341,7 @@ function detail(p){
   if($('#clearTicket'))$('#clearTicket').onclick=e=>save(true,e.currentTarget)
  }
  for(const [id,value] of [['copy',p.tracking_number],['code',p.pickup_code]]){
-  if($('#'+id))$('#'+id).onclick=()=>run(async()=>{await navigator.clipboard.writeText(value);toast('已复制')})
+  if($('#'+id))$('#'+id).onclick=()=>copyText(value,$('#'+id+' b'))
  }
  $('#watch').onchange=e=>run(async()=>{
   const value=e.target.value;
@@ -282,17 +362,17 @@ function versions(){
  const info=data.updates;
  if(!info)return;
  const repo='https://github.com/byff/guotrace/blob/main/docker/';
- const state=info.failed?'上次检查失败，请检查主机能否访问 GitHub。':
+ const state=info.failed?'本次未查到版本，请稍后重试。查件不受影响。':
    info.available?'发现新版本 '+info.latest:info.checked?(info.current===info.latest?'已是最新版本':'当前版本高于远端版本'):'尚未检查';
  panel('Docker 版本更新','<div class="release"><small>当前版本 '+esc(info.current)+'</small>'+
   '<h3 role="status">'+esc(state)+'</h3>'+
   (info.checked?'<small>上次成功检查 '+esc(date(info.checked))+' · 远端 '+esc(info.latest)+'</small>':'')+
-  '<p>检查时，服务器会访问 GitHub 上的 Docker 版本文件，不发送账号、登录资料或包裹信息。不会自动安装或重启。</p>'+
+  '<p>版本文件暂时无法访问时，会改查 GitHub Releases。检查不发送账号或包裹信息，也不会自动安装或重启。</p>'+
   '<label class="check"><input type="checkbox" id="daily" '+(info.auto?'checked':'')+'> 每天自动检查一次</label>'+
   '<button class="primary" id="checkNow">立即检查</button>'+
-  '<p>'+(info.supervisor?'请在 HA 应用商店中更新裹迹，连接器单独更新。':'先备份数据卷和 .env，在原 Compose 项目中重新构建。连接器单独更新。')+'</p>'+
+  '<p>'+(info.supervisor?'请在 HA 应用商店中更新裹迹，连接器单独更新。':'NAS 可在主机开启定时安装，启动失败会尝试回滚。HA 连接器可用 HACS 单独更新。')+'</p>'+
   '<div class="btns"><a target="_blank" rel="noopener noreferrer" href="'+repo+'CHANGELOG.md">查看更新日志 ↗</a>'+
-  '<a target="_blank" rel="noopener noreferrer" href="'+repo+(info.supervisor?'DOCS.md':'automation.md#升级')+'">升级教程 ↗</a></div></div>');
+  '<a target="_blank" rel="noopener noreferrer" href="'+repo+(info.supervisor?'docker/DOCS.md':'UPDATING.md')+'">升级教程 ↗</a></div></div>');
  const button=$('#checkNow'),daily=$('#daily');
  function submit(path,payload){
   return run(async()=>{
@@ -329,7 +409,8 @@ function edit(a){
  $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked,follow_all:$('#followAll').checked});modal.close();await update()},e.currentTarget);
  $('#remove').onclick=e=>run(async()=>{if(confirm('确认移除「'+a.name+'」及本地保存的数据？')){await api('remove',{id:a.id});modal.close();await update()}},e.currentTarget)
 }
-function add(a){
+function add(a,draft){
+ modal.classList.remove('browser');
  panel(a?'重新登录':'添加账号','<label>快递平台<select id="site" '+(a?'disabled':'')+'>'+Object.entries(sites).map(([k,v])=>opt(k,v,a?.site)).join('')+'</select></label>'+
  '<label>账号名称<input id="name" maxlength="36"></label><div id="modes" class="btns"></div><div id="method"></div><p class="fine">仅添加本人或获授权的账号。登录资料保存在当前 NAS 上，请勿向他人提供访问码。</p>');
  const site=$('#site'),name=$('#name');
@@ -363,16 +444,18 @@ function add(a){
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
      if(!modal.open||gen!==flowGeneration){await api('close',{token:out.token});return}
      token=out.token;
-     workspace(k,key,out,tips[key])
+     workspace(k,key,out,tips[key],a,args)
     }finally{clearInterval(progress);el.textContent='再次尝试'}
    },e.currentTarget)
   }
   for(const btn of $('#modes').children)btn.onclick=()=>use(btn.dataset.mode);
   use(modes[key].includes(a?.method)?a.method:modes[key][0])
  }
- site.onchange=select;select()
+ if(draft)site.value=draft.site;
+ site.onchange=select;select();
+ if(draft){name.value=draft.name;$('#modes [data-mode="'+draft.method+'"]')?.click()}
 }
-function workspace(mode,key,out,tip){
+function workspace(mode,key,out,tip,account,draft){
  const id=token,web=mode==='web';
  modal.classList.toggle('browser',web&&key!=='pdd');
  panel(sites[key]+'登录', (mode==='sms'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
@@ -384,6 +467,15 @@ function workspace(mode,key,out,tip){
  const state=$('#status'),save=$('#commit');
  const frame=$('#frame'),zoom=$('#zoomQr'),big=$('#bigQr'),retry=$('#retry'),loading=$('#loading');
  let last=0,waiting=false,frameBusy=false,failures=0,box=null,enlarge=window.innerWidth<700;
+ function ended(message){
+  if(id!==token||!modal.open)return;
+  token='';clearTimeout(poll);
+  modal.classList.remove('browser');
+  panel(sites[key]+'登录','<p role="alert" id="status">'+esc(message)+'</p>'+
+   '<p class="fine">本次授权未保存。'+(account?'原账号和包裹记录已保留。':'')+'</p>'+
+   '<button class="primary wide" id="backToLogin">返回登录设置</button>');
+  $('#backToLogin').onclick=()=>add(account,draft)
+ }
  function showFrame(){
   const crop=box&&enlarge;
   zoom.hidden=!box;zoom.textContent=crop?'查看完整官网':'放大扫码';
@@ -436,6 +528,7 @@ function workspace(mode,key,out,tip){
    if(id===token&&!waiting)poll=setTimeout(tick,web?1250:3000)
   }catch(e){
    if(token!==id||waiting)return;
+   if(e.ended)return ended(e.message);
    if(web&&(!e.status||e.status>=500)){pending(true);return}
    if(web){retry.hidden=false;frame.hidden=big.hidden=zoom.hidden=loading.hidden=true;save.disabled=true}
    state.textContent=e.message
@@ -457,7 +550,10 @@ function workspace(mode,key,out,tip){
    const result=await api('save',{token:id,code:$('#sms')?.value});
    if(id===token){token='';modal.close();toast('账号已保存，读取到 '+result.count+' 条记录。'+(result.message||''))}
    await update()
-  }catch(e){state.textContent=e.message+' 可关闭后重试。';throw e}
+  }catch(e){
+   if(e.ended)return ended(e.message);
+   state.textContent=e.message;throw e
+  }
   finally{clearInterval(progress);waiting=false;if(web&&id===token&&modal.open)poll=setTimeout(tick,1500)}
  },save)
 }
@@ -467,9 +563,10 @@ $('#ha').onclick=e=>run(async()=>{
 },e.currentTarget);
 function bridgePanel(info){
  panel('接入 Home Assistant',
-  '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
+  '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器 '+esc(data.updates?.current)+'</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
+  '<p>已有连接器只需备份并覆盖原目录，无需重新生成令牌。开启「版本更新 → 每天自动检查一次」后，HA 的「连接器更新」实体也能提示新版本。</p>'+
   '<p>② 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，输入下方地址和只读令牌。每分钟读取 NAS 已同步的结果。</p>'+
-  '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。升级时替换连接器目录，已有明细令牌可继续使用。</p>'+
+  '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。</p>'+
   '<label>Docker 地址<input id="haAddress" readonly></label>'+
   (info.active?'<p>已有令牌 · '+(info.details?'含包裹摘要和取件码':'仅状态和数量')+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
   (info.key?'<label>只读令牌（仅显示一次）<textarea id="haKey" rows="3" readonly spellcheck="false"></textarea></label><p class="fine">请直接复制到自己的 HA，关闭后无法再次查看。</p>':'')+

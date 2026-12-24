@@ -2,13 +2,13 @@
 import asyncio
 from collections import defaultdict
 from contextlib import suppress
+from dataclasses import dataclass
 import datetime
-import hashlib
-import logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 import hmac
 import json
 import logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+import math
 import os
 from pathlib import Path
 import re
@@ -19,20 +19,50 @@ import time
 from aiohttp import web
 from playwright.async_api import Error as BrowserError
 from engine.const import PROVIDERS
-from engine.api import CainiaoError
+from engine.api import CainiaoError, CainiaoResponseError
 from carrier import failure, manual, fingerprint, http, read_account, timeline
 from workspace import Workspace, Notice
 from vault import Vault, tls, replace
 from bridge_api import Bridge, bridge_zip
 from pickup import display_rows, update_ticket
 from updates import Updates, VERSION
+from access import AccessCode
 
 ROOT = Path(__file__).parent / 'static'
 ALLOWED = {'index.html', 'app.js', 'style.css', 'guotrace-logo.png', 'guotrace-map.js', 'guotrace-atlas.json'}
 COOKIE = '__Host-gt_session'
+MAX_SESSION = 30 * 86400
+PASSIVE = {'list', 'frame', 'check', 'session_status'}
 PAUSED = {'expired', 'verify', 'limit'}
 INTERVAL = max(15, min(1440, int(os.getenv('INTERVAL', '30'))))
 NOW = lambda: int(time.time())
+
+
+@dataclass
+class WebSession:
+    """The selected idle time belongs to one browser, never to a shopping account."""
+    idle: int
+    expires: float
+    deadline: float
+    setup_token: str = ''
+    setup_until: float = 0
+
+    @classmethod
+    def start(cls, minutes):
+        if type(minutes) is not int or not 15 <= minutes <= MAX_SESSION // 60:
+            raise Notice('自动锁定时间请填写 15 至 43200 之间的整数分钟。')
+        now = time.monotonic()
+        return cls(minutes * 60, now + minutes * 60, now + MAX_SESSION)
+
+    def touch(self):
+        self.expires = min(time.monotonic() + self.idle, self.deadline)
+
+    def attach(self, response, token, *, renew=False):
+        remaining = max(0, math.ceil(self.expires-time.monotonic()))
+        response.headers['X-GuoTrace-Remaining'] = str(remaining)
+        if renew:
+            response.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='Strict',
+                                path='/', max_age=remaining if self.idle > 3600 else None)
 
 
 def visible(account):
@@ -59,7 +89,6 @@ class Manager:
         for aid in self.store.accounts:
             self.deadlines[aid] = self.next_deadline(aid)
 
-
     def _load_refresh(self):
         path = self.store.path / 'refresh.json'
         default = {'mode': 'interval', 'interval': INTERVAL, 'schedule': []}
@@ -74,6 +103,7 @@ class Manager:
 
     def _save_refresh(self):
         path = self.store.path / 'refresh.json'
+        from vault import replace
         replace(path, self.store.cipher.encrypt(json.dumps(self.refresh_config, ensure_ascii=False).encode()))
 
     def next_deadline(self, aid):
@@ -95,13 +125,20 @@ class Manager:
                     target += 86400
                 candidates.append(target)
         if not candidates:
-            return now + 60
+            return now + INTERVAL * 60
         return min(candidates)
 
 
     @property
     def accounts(self):
         return self.store.accounts
+
+    def session(self, token):
+        session = self.sessions.get(token)
+        if session and session.expires > time.monotonic():
+            return session
+        self.sessions.pop(token, None)
+        raise web.HTTPUnauthorized()
 
     def limit(self, key, maximum, seconds):
         recent = [t for t in self.attempts[key] if time.monotonic()-t < seconds]
@@ -170,10 +207,14 @@ class Manager:
                 self.limit(('bind', flow.token), 5, 300)
                 creds = await flow.credentials(data)
                 profile = flow.profile if flow.context else ''
-                if profile:
-                    await flow.close_browser()
                 try:
+                    if profile:
+                        await flow.close_browser()
                     return await self.bind(flow.site, flow.name, flow.replace_id, creds, flow.action, profile)
+                except CainiaoResponseError:
+                    if flow.site == 'jd' and profile:
+                        raise Notice('已收到京东授权，但未能核实国内订单列表。请稍后查看京东官网「我的订单」，无需连续扫码。') from None
+                    raise
                 finally:
                     await self.end()
             raise Notice('不支持此操作。')
@@ -236,6 +277,8 @@ class Manager:
         return True
 
     async def request(self, action, data, user):
+        if action in ('activity','session_status'):
+            return {}
         if action == 'check_version':
             return await self.updates.check()
         if action == 'auto_version':
@@ -252,34 +295,27 @@ class Manager:
         if action == 'list':
             return {'accounts':[visible(a) for a in self.accounts.values()], 'busy':list(self.jobs),
                     'interval':self.refresh_config.get('interval', INTERVAL),
-                    'refresh':self.refresh_config,
-                    'updates':self.updates.info()}
+                    'refresh':self.refresh_config, 'updates':self.updates.info()}
         if action == 'get_refresh':
-            return self.refresh_config
+            return {'ok': True, 'config': self.refresh_config}
         if action == 'set_refresh':
-            cfg = data
-            if not isinstance(cfg, dict):
-                raise Notice('无效的刷新设置。')
-            mode = cfg.get('mode', 'interval')
+            mode = data.get('mode', 'interval')
             if mode not in ('interval', 'schedule', 'both'):
-                raise Notice('无效的刷新模式。')
-            interval = int(cfg.get('interval', 30))
-            if interval < 5 or interval > 1440:
-                raise Notice('间隔时间需在 5-1440 分钟之间。')
-            schedule = cfg.get('schedule', [])
-            if not isinstance(schedule, list):
-                raise Notice('定时列表无效。')
-            cleaned = []
-            for s in schedule:
-                s = str(s).strip()
-                if not re.match(r'^\d{1,2}(:\d{2})?$', s):
-                    raise Notice('时间格式无效，请使用 HH:MM 或 HH。')
-                parts = s.split(':')
-                h, m = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
-                if h > 23 or m > 59:
-                    raise Notice('时间格式无效。')
-                cleaned.append(f'{h:02d}:{m:02d}')
-            self.refresh_config = {'mode': mode, 'interval': interval, 'schedule': sorted(set(cleaned))}
+                raise Notice('刷新模式无效。')
+            try:
+                interval = max(5, min(1440, int(data.get('interval', 30))))
+            except (TypeError, ValueError):
+                raise Notice('间隔时间必须是 5-1440 之间的整数分钟。')
+            raw = str(data.get('schedule', '') or '')
+            schedule = []
+            for part in raw.split(','):
+                part = part.strip()
+                if not part:
+                    continue
+                if not re.fullmatch(r'([01]?\d|2[0-3]):?[0-5]?\d', part):
+                    raise Notice('定时时间点格式应为 HH:MM，例如 08:00、09 或 21:30。')
+                schedule.append(part if ':' in part else part.zfill(2) + ':00')
+            self.refresh_config = {'mode': mode, 'interval': interval, 'schedule': sorted(set(schedule))}
             self._save_refresh()
             for aid in self.accounts:
                 self.deadlines[aid] = self.next_deadline(aid)
@@ -366,8 +402,8 @@ class Manager:
     async def loop(self):
         while True:
             await asyncio.sleep(12)
-            for token, expiry in list(self.sessions.items()):
-                if time.monotonic() >= expiry:
+            for token, session in list(self.sessions.items()):
+                if time.monotonic() >= session.expires:
                     self.sessions.pop(token, None)
             if self.flow and not self.workspace_lock.locked() and (
                 self.flow.deadline <= time.monotonic() or self.flow.owner not in self.sessions):
@@ -377,14 +413,9 @@ class Manager:
             for aid in list(self.accounts):
                 if aid not in self.deadlines:
                     self.deadlines[aid] = NOW() - 1
-                a = self.accounts[aid]
-                dl = self.deadlines.get(aid)
-                if dl is not None and dl <= NOW():
-                    logging.info('Auto-sync triggered for %s (deadline passed)', aid[:8])
                 self.schedule(aid)
 
     async def lifecycle(self, app):
-        logging.info('Startup: %d accounts, deadlines=%s', len(self.accounts), {k: v for k, v in self.deadlines.items()})
         live = {a.get('profile') for a in self.accounts.values()}
         for path in self.store.path.glob('guotrace-jd-*'):
             key = path.name.removeprefix('guotrace-jd-')
@@ -404,30 +435,36 @@ class Manager:
             await asyncio.gather(*self.jobs.values(), return_exceptions=True)
 
 
-def build(manager, digest, host, port, extra_origins=''):
+def build(manager, digest, host, port):
+    access = AccessCode(manager.store.path, digest)
     origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
-    for d in extra_origins.split(','):
-        d = d.strip()
-        if d:
-            origins.add('https://' + d + ':' + str(port))
-            origins.add('https://' + d)
-    state = {'digest': digest}
+    extra = os.getenv('ALLOWED_ORIGINS', '')
+    for item in extra.split(','):
+        item = item.strip()
+        if item:
+            origins.add(item if item.startswith('http') else 'https://' + item)
 
     @web.middleware
     async def protect(request, handler):
+        def problem(message, status):
+            body = {'error':message}
+            if request.get('workspace_ended'):
+                body['workspace_ended'] = True
+            return web.json_response(body,status=status)
+
         try:
             result = await handler(request)
         except web.HTTPException as e:
-            result = web.json_response({'error':'请求被拒绝。'},status=e.status)
+            result = problem('请求被拒绝。',e.status)
         except (ValueError, TypeError, KeyError):
-            result = web.json_response({'error':'资料不完整，请核对登录方式和输入。'},status=400)
+            result = problem('资料不完整，请核对登录方式和输入。',400)
         except BrowserError:
-            result = web.json_response({'error':'无法打开官方网页，请检查网络或改用其他登录方式。'},status=422)
+            result = problem('无法打开官方网页，请检查网络或改用其他登录方式。',422)
         except (Notice, CainiaoError, TimeoutError, OSError) as exc:
-            result = web.json_response({'error':failure(exc)[1]},status=422)
+            result = problem(failure(exc)[1],422)
         except Exception as exc:
             logging.error('API failed: %s',type(exc).__name__)
-            result = web.json_response({'error':'操作未完成，原有数据已保留。'},status=500)
+            result = problem('操作未完成，原有数据已保留。',500)
         result.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
             'Referrer-Policy':'no-referrer','X-Frame-Options':'DENY',
             'Content-Security-Policy':"default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"})
@@ -441,67 +478,67 @@ def build(manager, digest, host, port, extra_origins=''):
 
     async def api(request):
         origin = request.headers.get('Origin','')
-        if (origin not in origins or
+        if (origin not in origins or origin != 'https://' + request.host or
                 request.content_type!='application/json' or request.headers.get('X-GuoTrace')!='1'):
             raise web.HTTPForbidden()
         data = await request.json()
         if not isinstance(data,dict):
             raise web.HTTPBadRequest()
         action = request.match_info['action']
-        if action == 'unlock':
-            manager.limit(('login',request.remote), 10, 90)
-            if not hmac.compare_digest(hashlib.sha256(str(data.get('key','')).encode()).hexdigest(),state['digest']):
-                raise Notice('访问码不正确。')
-            token = secrets.token_urlsafe(32)
-            manager.sessions[token] = time.monotonic()+3600
-            result = web.json_response({'ok':True})
-            result.set_cookie(COOKIE, token, httponly=True, secure=True, samesite='Strict',path='/')
-            return result
         user = request.cookies.get(COOKIE,'')
-        if manager.sessions.get(user,0) <= time.monotonic():
-            raise web.HTTPUnauthorized()
-        if action == 'change_key':
-            return await change_key(data, user)
-        if action not in ('list', 'frame', 'check'):
-            manager.sessions[user] = time.monotonic()+3600
-        result = web.json_response(await manager.request(action, data, user))
+        if action in ('unlock', 'change_access'):
+            if action == 'change_access':
+                manager.session(user)
+            manager.limit((action,request.remote), 10, 90)
+            async with access.lock:
+                body = {'ok':True}
+                if action == 'unlock':
+                    if not await access.matches(data.get('key')):
+                        raise Notice('访问码不正确。')
+                    session = WebSession.start(data.get('idle_minutes', 60))
+                    if access.record is None:
+                        session.setup_token = body['setup_token'] = secrets.token_urlsafe(32)
+                        session.setup_until = time.monotonic() + 300
+                    manager.sessions.pop(user, None)
+                else:
+                    session = manager.session(user)
+                    if 'setup_token' in data:
+                        proof = data['setup_token']
+                        if (access.record is not None or not session.setup_token or
+                                session.setup_until <= time.monotonic() or not isinstance(proof, str)
+                                or not proof.isascii() or not hmac.compare_digest(session.setup_token, proof)):
+                            raise Notice('设置时间已过，请关闭窗口，从右上角「访问码」重新修改。')
+                    elif not await access.matches(data.get('current')):
+                        raise Notice('当前访问码不正确。')
+                    record = await access.prepare(data.get('new_key'))
+                    manager.session(user)  # The browser could have locked while deriving the new key.
+                    access.save(*record)
+                    manager.sessions.clear()
+                    session.setup_token = ''
+                    session.touch()
+                token = secrets.token_urlsafe(32)
+                manager.sessions[token] = session
+                result = web.json_response(body)
+                session.attach(result, token, renew=True)
+            return result
+        session = manager.session(user)
+        active = action not in PASSIVE
+        if active:
+            session.touch()
+        try:
+            result = web.json_response(await manager.request(action, data, user))
+        except Exception:
+            if action in ('save','frame','check'):
+                flow = manager.flow
+                request['workspace_ended'] = not (flow and flow.owner == user and flow.token == data.get('token'))
+            raise
         if action=='logout':
             result.set_cookie(COOKIE, '', max_age=0, httponly=True, secure=True, samesite='Strict',path='/')
+        elif manager.sessions.get(user) is session:
+            session.attach(result, user, renew=active)
+        else:
+            raise web.HTTPUnauthorized()
         return result
-
-    async def change_key(data, user):
-        old_key = str(data.get('old_key', ''))
-        new_key = str(data.get('new_key', ''))
-        if not hmac.compare_digest(hashlib.sha256(old_key.encode()).hexdigest(), state['digest']):
-            raise Notice('旧访问码不正确。')
-        if len(new_key) < 8:
-            raise Notice('新访问码至少需要 8 位。')
-        if not (re.search(r'[A-Z]', new_key) and re.search(r'[a-z]', new_key)
-                and re.search(r'[0-9]', new_key) and re.search(r'[^A-Za-z0-9]', new_key)):
-            raise Notice('新访问码需同时包含大写字母、小写字母、数字和特殊字符。')
-        if 'guotrace' in new_key.lower() or 'admin' in new_key.lower():
-            raise Notice('新访问码不能包含 guotrace 或 admin。')
-        new_digest = hashlib.sha256(new_key.encode()).hexdigest()
-        if new_digest == state['digest']:
-            raise Notice('新访问码不能与当前访问码相同。')
-        history_path = manager.store.path / 'access_history.json'
-        history = []
-        if history_path.exists():
-            try:
-                raw = json.loads(manager.store.cipher.decrypt(history_path.read_bytes()))
-                if isinstance(raw, list):
-                    history = raw
-            except Exception:
-                history = []
-        if any(isinstance(h, dict) and h.get('hash') == new_digest for h in history):
-            raise Notice('新访问码不能与最近使用过的访问码相同。')
-        history.append({'hash': state['digest'], 'time': NOW()})
-        history = history[-5:]
-        replace(history_path, manager.store.cipher.encrypt(json.dumps(history, ensure_ascii=False).encode()))
-        replace(manager.store.path / 'access.json',
-                manager.store.cipher.encrypt(json.dumps({'digest': new_digest}, ensure_ascii=False).encode()))
-        state['digest'] = new_digest
-        return web.json_response({'ok': True})
 
     async def health(request):
         return web.json_response({'status':'ok','version':VERSION})
@@ -509,11 +546,13 @@ def build(manager, digest, host, port, extra_origins=''):
     async def ha_read(request):
         if not manager.bridge.valid(request.headers.get('Authorization','')):
             raise web.HTTPUnauthorized()
-        return web.json_response(manager.bridge.snapshot(manager.accounts))
+        snapshot = manager.bridge.snapshot(manager.accounts)
+        info = manager.updates.info()
+        snapshot['versions'] = {k:info[k] for k in ('current','latest','checked','failed','auto')}
+        return web.json_response(snapshot)
 
     async def ha_download(request):
-        if manager.sessions.get(request.cookies.get(COOKIE,''),0) <= time.monotonic():
-            raise web.HTTPUnauthorized()
+        manager.session(request.cookies.get(COOKIE,''))
         return web.Response(body=await asyncio.to_thread(bridge_zip), content_type='application/zip',
                             headers={'Content-Disposition':f'attachment; filename="GuoTrace-Bridge-{VERSION}.zip"'})
 
@@ -537,5 +576,5 @@ if __name__=='__main__':
     manager = Manager(os.getenv('GT_DATA','/data'))
     for logger in ('engine','aiohttp.access'):
         logging.getLogger(logger).setLevel(logging.CRITICAL)
-    web.run_app(build(manager,digest,host,port,os.getenv('ALLOWED_ORIGINS','')),host='0.0.0.0',port=8443,
+    web.run_app(build(manager,digest,host,port),host='0.0.0.0',port=8443,
                 access_log=None,ssl_context=tls(manager.store.path,host),shutdown_timeout=20)

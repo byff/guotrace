@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        当前维护 Docker 独立版及配套「裹迹 Docker」连接器。[账号状态](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/README.md#账号状态) · [提醒排查](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docker/automation.md#提醒排查)
-        这里公开可见，不要贴登录信息、原始日志、接口响应或未打码截图。安全问题请看[安全反馈](https://github.com/bilezhou/homeassistant-guotrace/blob/main/SECURITY.md)。
+        当前维护 Docker 独立版及配套「裹迹 Docker」连接器。[账号状态](https://github.com/bilezhou/guotrace-docker/blob/main/README.md#账号状态) · [提醒排查](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#提醒排查)
+        这里公开可见，不要贴登录信息、原始日志、接口响应或未打码截图。安全问题请看[安全反馈](https://github.com/bilezhou/guotrace-docker/blob/main/SECURITY.md)。
   - type: input
     id: versions
     attributes:

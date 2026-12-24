@@ -9,7 +9,7 @@
 
 2026 年 12 月，GuoTrace 贡献者将上述逻辑改写为 Python 异步客户端，增加 Home Assistant 配置流程、多账号隔离、包裹状态统计、诊断和 WebSocket 接口，并实现配套的 Lovelace 卡片。具体修改见仓库提交历史。
 
-Docker 版沿用原裹迹 HA 集成 v0.11.15 的平台客户端、订单解析和离线地图，新增独立网页、按账号保存的浏览器目录和只读接口。独立浏览器和登录核对流程参考了 DouYinSparkFlow 的思路。下方涉及原 HA 集成的功能仅说明来源，当前 Docker 功能见 [使用说明](README.md)。
+Docker 版沿用原裹迹 HA 集成 v0.11.15 的平台客户端、订单解析和离线地图，新增独立网页、按账号保存的浏览器目录和只读接口。独立浏览器和登录核对流程参考了 DouYinSparkFlow 的思路。下方涉及原 HA 集成的功能仅说明来源，当前 Docker 功能见 [使用说明](https://github.com/bilezhou/guotrace-docker)。
 
 ## 离线地图数据
 

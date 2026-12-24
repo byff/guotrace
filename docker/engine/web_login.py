@@ -8,8 +8,7 @@ from urllib.parse import unquote, urlsplit
 
 from .api import CainiaoAuthError, format_cookie_header, parse_cookie_header
 from .const import (
-    CONF_ACCESS_TOKEN, CONF_COOKIE, PLATFORM_CAINIAO, PLATFORM_JD, PLATFORM_PDD,
-    PLATFORM_TAOBAO, PROVIDERS,
+    CONF_ACCESS_TOKEN, CONF_COOKIE, PLATFORM_CAINIAO, PLATFORM_JD, PLATFORM_PDD, PLATFORM_TAOBAO, PROVIDERS,
 )
 
 LOGIN_PAGES = {

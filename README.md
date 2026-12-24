@@ -1,82 +1,232 @@
-## 本项目在原版基础上新增了一些个人定制功能。由于新增代码主要由 AI 辅助生成，尚未经过充分的系统测试，可能存在未知 Bug。
-## 特别感谢原作者的无私分享与开源贡献，使用前建议做好备份，并在遵循原项目许可的前提下使用和修改。
+# 裹迹 · GuoTrace Docker
 
-<div align="center">
-  <img src="custom_components/guotrace/brand/icon.png" width="72" alt="裹迹">
-  <h1>裹迹 · GuoTrace</h1>
-  <p>全家的包裹放在一张地图上。出门前看取件码，快递到站让音箱提醒。</p>
-  <p><a href="docker/README.md#安装"><b>部署 Docker</b></a>　·　<a href="docker/DOCS.md"><b>HAOS 应用（实验）</b></a>　·　<a href="docker/README.md#接入说明"><b>接入 Home Assistant</b></a>　·　<a href="docker/automation.md#选一个蓝图"><b>设置提醒</b></a>　·　<a href="docs/start.md">原集成版</a></p>
-</div>
+[最新正式版](https://github.com/bilezhou/guotrace-docker/releases/latest)　·　[版本对照](#版本对照)　·　[自动更新](UPDATING.md)　·　[HAOS 应用](docker/DOCS.md)　·　[接入 HA](#接入说明)　·　[地图与蓝图](automation.md)　·　[更新日志](CHANGELOG.md)
 
-支持 **菜鸟、淘宝、京东、拼多多、丰巢、小米快递** 多账号汇总，可按状态筛选、关注单件、添加备注和隐藏包裹。取件码、轨迹及送达预估取决于平台返回的数据。
+一个网页管理全家的快递。支持菜鸟、淘宝、京东、拼多多、丰巢和小米快递。服务可独立运行，接入 Home Assistant 后还能用侧边栏地图和取件提醒。
 
+| 我想做什么 | 从哪开始 |
+| --- | --- |
+| 在 NAS 或 Linux 主机上查件 | [下载正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，按[首次安装](#安装)启动 |
+| 从原仓库的 Docker 版升级 | [保留账号和数据卷迁移](UPDATING.md#从旧仓库升级) |
+| 已经有裹迹 Docker，给 HA 装连接器 | [添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，然后[配置只读令牌](#接入说明) |
 
-<p align="center">
-  <a href="docker/automation.md#打开地图"><img src="docker/sidebar-example.png" width="820" alt="HA 侧边栏地图，左侧显示城市路线，右侧列出待取、派送和运输中的包裹"></a><br>
-  <sub>Docker 版接入 Home Assistant 后的侧边栏，图中均为虚构包裹　·　<a href="docker/guide/parcels.png">查看独立网页版</a></sub>
-</p>
+![独立网页版示例，一个虚构账号下有待取、派送中和运输中的包裹各一件](guide/parcels.png)
+
+## 可以做什么
+
+- **出门取件**　点「待取件」查看驿站，点卡片上的取件码直接复制。平台没给码时可[手动补录](#补录取件码)。全部账号按可核对的运单号去重。
+- **查看路线**　打开「物流地图」，点包裹定位，点「查看物流」看详情。城市之间的连线只表示扫描顺序和计划方向。
+- **整理包裹**　在详情中关注包裹，再点「只看关注」。手机上点搜索框旁的「筛选」切换账号、显示时间或查看隐藏件。完成件默认显示最近 14 天。
+- **自动提醒**　接入 HA 后可选择数量增加或单件物流变化，支持手机、小爱音箱、TTS、邮件和勿扰时段。
 
 ## 版本对照
 
-| | [Docker 独立版 0.3.0](docker/README.md) | [原 HA 集成版 0.11.15](docs/start.md) |
+**新安装推荐 Docker 版。** 已经在 HA 里配好卡片和自动化、暂时不想迁移的用户，可以继续用原集成。
+
+| 怎么选 | [Docker 版](https://github.com/bilezhou/guotrace-docker) | [原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace) |
 | --- | --- | --- |
-| 适合谁 | 有 NAS 或常开主机，想用手机或电脑直接查件 | 已经在 HA 里使用原版卡片和自动化 |
-| 优点 | 可独立运行，HA 重启时仍能查件。可选装只读连接器 | 通过 HACS 安装，无需容器。支持私人备注、取件工具和原版蓝图 |
-| 限制 | 需要 Docker Compose 或支持应用商店的 HAOS，网页登录额外占用内存。共用访问码的人可见所有账号 | **已停止维护**。登录和同步依赖 HA 环境，平台改动可能导致失效 |
-| 在 HA 中识别 | **裹迹 Docker** · `guotrace_bridge` | **裹迹** · `guotrace` |
+| 适合谁 | 有 NAS、Linux 主机或 HAOS，想全家用手机查件 | 已经在 HA 里使用原实体、卡片和提醒 |
+| **优点** | 自带网页，HA Core 重启时仍可查件。支持补录取件码，按需接入地图和提醒 | 直接在 HA 里使用，不用另管容器。可沿用原自动化和每位 HA 用户的私人备注 |
+| **限制** | 需要常开服务，网页登录会占用额外内存。共用管理访问码的人能看全部账号 | 同步依赖 HA 和运行环境。平台登录或接口变化后可能失效，已停止维护 |
+| 账号与数据 | 在 Docker 管理账号。HA 用只读令牌，可只授权数量或包含包裹明细 | 在 HA 内添加账号，登录资料和配置由 HA 保存 |
+| 安装与更新 | [主机定时更新](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md)或 HAOS 应用管理。[HACS 连接器](https://github.com/bilezhou/guotrace-docker#接入说明)单独更新 | 保留 [0.11.15 安装资料](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md)，不再发新版 |
+
+两个版本都依赖平台授权，登录可能到期。取件码和轨迹以平台实际返回为准。
+
+**准备切换？** 按[迁移清单](#从原集成迁移)重新添加账号、换卡片和选择自动化实体。原版的备注、隐藏和关注记录不会自动转移。
 
 ## 安装
 
-### Docker 独立版
+> 已经部署过？直接看 [升级步骤](UPDATING.md)。从旧 HA 集成切换请看 [迁移清单](#从原集成迁移)。
 
-1. 选一种方式启动。NAS 或常开主机用 [Docker Compose](docker/README.md#安装)，只有 HAOS 可以试用 [应用商店安装](docker/DOCS.md)。在裹迹网页添加账号后，就能查件和[检查更新](docker/README.md#检查更新)。
-2. 想接入 HA，在网页打开 **账号管理 → 接入 HA**。下载连接器，生成只读令牌，然后按[接入图解](docker/README.md#接入说明)填写地址和令牌。**需要地图、取件码或逐件提醒时，先勾选明细。**
+下面是 NAS 和常开主机的 Compose 安装步骤。在 HAOS 上直接运行时，请改用 [HAOS 应用教程](docker/DOCS.md)。两种方式任选一种即可。
 
-已有用户可直接看 [Docker 升级](docker/automation.md#升级) 或 [从原集成迁移](docker/README.md#从原集成迁移)。原集成的自动化需要用 Docker 版蓝图重建。
+### 1. 启动容器
+
+准备 Linux amd64 或 arm64 主机、Python 3.9+ 和 Docker Compose v2。预构建镜像带 Chromium，默认内存上限 1280 MiB。只在可信局域网使用。
+
+[下载并解压正式版 ZIP](https://github.com/bilezhou/guotrace-docker/releases/latest/download/guotrace-docker.zip)，在终端进入包含 `compose.yaml` 的目录。把 `192.168.1.20` 换成 NAS 局域网 IPv4 地址。省略地址时仅本机可访问。
+
+```sh
+python3 setup_local.py 192.168.1.20
+python3 auto_update.py --install
+docker compose ps
+docker compose logs --tail 20 guotrace
+```
+
+记下第一条命令显示的一次性管理访问码。第二条命令会选择镜像、校验文件、启动服务并核对版本。GitHub 下载受限时也可[本地构建](UPDATING.md#本地构建)。首次安装后，按需运行 `python3 auto_update.py --enable` 开启[主机定时更新](UPDATING.md#开启定时更新)。
+
+### 2. 添加第一个账号
+
+1. 在同一局域网访问 `https://192.168.1.20:18445/`，换成上一步的地址。首次连接使用自签名证书。将浏览器里的证书指纹与容器日志的 `GuoTrace HTTPS SHA256` 核对，一致后再输入访问码。
+2. 第一次用安装码解锁时，按提示[设置自己的访问码](#修改访问码)。也可选「下次再说」。
+3. 打开 **账号管理 → 添加账号**，选择平台，给账号起一个便于区分的名字。按页面提示授权，点「保存并同步」。
+4. 在「账号管理」检查同步状态和最近成功时间，再到「我的包裹」与同一账号的官方订单页核对。只用网页的用户，到这里就完成了。
+
+**仅限可信局域网。** 一个管理访问码可查看和管理全部账号。不要把端口直接开放到公网。离开时点右上角「锁定」。
+
+### 修改访问码
+
+点右上角 **访问码**，输入当前访问码，再输入两遍新访问码，点 **保存访问码**。首次解锁后的引导窗口在 5 分钟内可免填当前码。支持 6 至 128 个可见字符，建议使用至少 12 位的独立长口令。
+
+保存后旧码立即失效，当前浏览器保持解锁，其他浏览器需要重新解锁。新码的校验信息保存在数据卷中。正常升级请保留原有 `.env` 和数据卷。此操作不会更改快递账号、HA 只读令牌或锁定时长。
 
 <details>
-<summary><b>原 HA 集成版</b>　展开 HACS 安装按钮、旧卡片和原版蓝图</summary>
+<summary>查看手机上的改码和取件示例</summary>
 
-仅用于原 HA 集成版。Docker 用户请在自己的 Docker 网页下载连接器。
-
-<p>
-  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&amp;repository=homeassistant-guotrace&amp;category=integration"><img src="assets/add-hacs.svg" width="160" alt="一键添加到 HACS"></a>
-  <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=guotrace"><img src="assets/add-guotrace.svg" width="160" alt="一键添加裹迹集成"></a>
-</p>
-
-在 HA 2025.1.0 或更新版本中，先从 HACS 下载 GuoTrace，重启 HA，再添加「裹迹」。优先使用 Cookie，扫码仅供实验，丰巢使用短信验证。[安装图解](docs/start.md) · [登录与排查](docs/troubleshooting.md) · [恢复侧边栏](docs/dashboard.md#侧边栏没有裹迹)
-
-原版卡片资源为 `/guotrace/guotrace-card.js?v=0.11.15`。[每人一张取件卡](docs/dashboard.md#每人一张取件卡) · [实体明细](docs/entities.md) · [原版自动化教程](docs/automation.md)
-
-[导入原版动态提醒](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fhomeassistant-guotrace%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fguotrace%2Fparcel_updates.yaml) · [导入原版数量提醒](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fbilezhou%2Fhomeassistant-guotrace%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fguotrace%2Fpickup_reminder.yaml)
+<img src="guide/first-login.png" width="290" alt="在设置自己的访问码窗口中输入两次新码并保存"> <img src="guide/mobile-pickup.png" width="290" alt="手机查件页中的待取件和复制按钮，使用虚构数据">
 
 </details>
 
-## 使用
+### 自动锁定
 
-| 想做什么 | Docker 版操作 |
+解锁时在访问码下方选择 **无操作后自动锁定**。默认 1 小时，支持 15 分钟到 30 天，也可输入自定义分钟数。选择只对本次浏览器登录生效。
+
+- **私人设备**　选择超过 1 小时的时长，浏览器可在关闭后保留登录状态。主动操作会延长空闲期限，后台刷新不会。单次登录最长 30 天。手动锁定、清除站点数据或重启 Docker 服务后需要重新解锁。
+- **共用设备**　建议选 15 分钟并用完即锁。请用密码管理器保管访问码。此选项只影响裹迹管理页，不改变电商账号的授权时间。
+
+## 检查更新
+
+**想让 NAS 自己安装新版？** 按[自动更新教程](UPDATING.md)开启一次主机任务。它只在有更高正式版时替换裹迹服务，启动检查失败时尝试恢复旧镜像。网页的「每天自动检查一次」只管提醒。
+
+**NAS 旧版用户**　若仍在使用 0.4.0 或 0.4.1 的主机脚本，请[替换一次更新脚本](UPDATING.md#从-040-或-041-升级)，才能使用备用下载渠道。
+
+从 0.3.0 起，点击网页底部的版本号或 **账号管理 → 版本更新 → 立即检查**。有新版时网页会显示版本号，可直接打开更新日志和升级教程。0.2.x 用户先[手动升级一次](automation.md#升级)。
+
+**每天自动检查一次** 默认关闭，可随时取消。版本文件超时时自动改查 GitHub Releases，不携带登录资料或运单。连续点击会复用一分钟内的结果。两个渠道均失败时保留上次成功记录，查件照常运行。检查不会自动安装、重启或替换 HA 连接器。
+
+**在 HA 接收提醒**　将 Docker 和连接器都升级到 0.3.1 或更高版本，打开每日检查。进入 HA 的「裹迹 Docker · 全部账号」设备，查看「连接器更新」实体。点击设备上的访问链接可打开本机连接器下载页。[查看版本判断与安装步骤](automation.md#连接器更新提醒)
+
+## 登录方式
+
+| 平台 | 可用方式 | 能看到的内容 |
+| --- | --- | --- |
+| 菜鸟、淘宝 | 手机淘宝直接扫码、官网扫码、带 `unb` 的完整 Cookie | 授权可见的包裹与待发货订单 |
+| 京东 | 官网扫码、国内订单页 Cookie | 国内订单与可读取的运单，遇到国际站跳转会停止 |
+| 拼多多 | 官网扫码、带账号标识的完整 Cookie | 驿站和近期订单，不遍历全部历史 |
+| 丰巢 | 本人手机号与短信验证码 | 平台返回的柜机包裹 |
+| 小米快递 | 小米扫码、对应服务的 Cookie | 小米助手授权可见的快递 |
+
+<details>
+<summary>扫码、复制 Cookie 和重新登录</summary>
+
+请本人在官方 App 确认扫码。管理页里的官网窗口只支持点击和滚动。官网要求额外验证时，先在官方页面完成。一次只能打开一个登录窗口。
+
+需要用 Cookie 时，在自己的电脑打开官方订单页，确认能看到订单。打开开发者工具的「网络」，刷新页面，选择该站点的订单请求，在「请求标头」复制 Cookie 的值，只粘贴到自己的裹迹管理页。不要分享整份请求、日志或登录信息。
+
+官网扫码按账号保存独立浏览器目录。重新登录默认使用工作副本，身份和订单验证通过后才替换。直接扫码、短信和手动导入保存对应会话。重启可以复用仍有效的授权，平台撤销授权后需要本人重新登录。
+
+</details>
+
+### 京东扫码
+
+选「添加账号 → 京东 → 官网扫码」。首次打开浏览器可能需要几十秒。画面为空时等自动重试，仍未出现可点「重试画面」。二维码过小可点「放大扫码」。手机确认后，看到「已收到京东登录授权」再点「保存并同步」。以国内订单页验证结果为准，避免连续扫码。
+
+**HAOS 加载项扫码后保存失败**　先看网页底部的 Docker 版本。使用 0.3.0 至 0.3.2 时，请先[升级裹迹应用](docker/DOCS.md#升级)到 0.3.3 或更高版本，再重新加载网页。已添加的账号从「账号管理 → 重新登录」进入，首次保存失败、列表里没有该账号时才点「添加账号」。保存后核对「上次成功」时间。若仍未核实订单页，可点「返回登录设置」查看其他方式。遇到平台验证请先在官网处理。
+
+## 接入说明
+
+**只需在 Docker 登录快递账号。** HA 安装随附的「裹迹 Docker」连接器，通过只读令牌读取 NAS 缓存。无需安装原版 HACS 集成，也无需将 HA 长期访问令牌交给 Docker。
+
+| 用途 | 生成令牌前的选择 |
 | --- | --- |
-| 看快递到哪了 | [侧边栏地图](docker/automation.md#打开地图)里点包裹定位，点「查看物流」读摘要 |
-| 取件码只在短信或其他 App 里 | 在 Docker 网页点「查看物流 → [补录取件码](docker/README.md#补录取件码)」，可按取件码或驿站搜索 |
-| 用手机收取件提醒 | [新增待取件提醒](docker/automation.md#新增待取件提醒)选「待取件」传感器，数量增加时通知 |
-| 让小爱播报或只跟踪几件 | [包裹动态提醒](docker/automation.md#包裹动态提醒)选「全部包裹」传感器，按账号或关注范围筛选 |
-| 在首页放一张紧凑卡片 | [复制卡片配置](docker/README.md#把卡片放上仪表盘)，设置固定高度 |
+| 看各账号件数、同步状态，或提醒待取数量增加 | 保持默认 |
+| 看地图、商品和取件码，或按包裹提醒 | 勾选「包含商品名、图片、城市路线、脱敏运单、驿站及取件码」 |
+
+1. [一键添加到 HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=bilezhou&repository=guotrace-docker&category=integration)，下载 **裹迹 Docker · GuoTrace Bridge** 并重启 HA。也可在 HACS 右上角「自定义存储库」填 `https://github.com/bilezhou/guotrace-docker`，类型选「集成」。没有 HACS 时，从 Docker 网页「账号管理 → 接入 HA」下载连接器，解压到 `/config/custom_components/guotrace_bridge/` 并重启 HA。两种方式选一种。
+2. 回到 Docker 网页「账号管理 → 接入 HA」，按上表选好权限，点「生成只读令牌」，立即复制。**已有匹配权限的令牌请继续使用**。每台 Docker 同时只有一个有效令牌，重新生成会使旧令牌失效。
+3. [添加裹迹 Docker 连接器](https://my.home-assistant.io/redirect/config_flow_start/?domain=guotrace_bridge)，或在 HA 的 **设置 → 设备与服务 → 添加集成** 搜索「裹迹 Docker」，输入页面显示的 HTTPS 地址和只读令牌。查看「全部账号」和各账号设备，核对待取与运输中的件数。
+4. 刷新 HA，在侧边栏打开「裹迹 Docker」。到 **设置 → 自动化与场景 → 蓝图** 创建提醒。蓝图随连接器安装，默认不会自动播报。[打开地图和蓝图教程](automation.md)
+
+<details>
+<summary>查看接入页面截图和令牌权限说明</summary>
+
+<img src="guide/connect.png" width="440" alt="接入 HA 的示例页面，已勾选包裹明细，尚未生成令牌">
+
+示例地址请换成自己的 NAS 地址。管理访问码用于登录网页，只读令牌用于 HA。令牌带有服务器证书指纹，连接器会在发请求前校验证书。证书更换后先核对指纹，再生成新令牌并重新配置连接器。
+
+只读接口为 `GET /api/v1/parcels`，不能管理账号或读取登录资料。明细授权下，有实体读取权限的人能看到商品和取件信息。公共屏幕建议只用数量模式。
+
+</details>
+
+### 把卡片放上仪表盘
+
+编辑 HA 仪表盘，添加「裹迹 Docker」卡片。也可以选手动卡片，粘贴下面的配置。此配置适用于「裹迹 Docker」连接器。
+
+```yaml
+type: custom:guotrace-docker-card
+title: 我的快递
+card_height: 360
+```
+
+固定高度显示紧凑列表。要直接显示地图，移除 `card_height` 并添加 `display_mode: map`。有多台 Docker 时可用 `server` 指定 HTTPS 地址。
+
+### 从原集成迁移
+
+1. 备份 HA 配置和卡片。在 Docker 里添加账号，核对包裹和取件码。原集成与连接器可暂时并存。
+2. [接入 HA](#接入说明)，把首页卡片换成 `custom:guotrace-docker-card`。原实体、个人备注、隐藏记录、关注和自动化不会自动转移。
+3. 重新选择传感器，用 [Docker 版蓝图](automation.md#选一个蓝图)创建提醒。核对新卡片和提醒后再停用旧自动化、移除原集成。保留「裹迹 Docker」连接器。
+
+## 补录取件码
+
+例如拼多多里的包裹已到驿站，取件码却只在短信或菜鸟 App 里。可以把自己收到的码记到对应包裹上。
+
+1. 打开 Docker 网页，选中对应账号。需要到菜鸟查件时，可先点「查看物流 → 复制单号」，由本人在官方 App 查询。
+2. 在「查看物流 → 补录取件码」填入取件码和可选的驿站简称，点「保存取件码」。支持数字、字母、短横线和空格，保留开头的 0。
+3. 到「待取件」按码或驿站查找。点「查看物流 → 编辑补录」可以修改或撤销，撤销后恢复平台状态。
+
+**分享范围**　补录会改变待取件统计，可能触发已配置的 HA 提醒。共用 Docker 管理页的人都能看到。HA 仅授权数量时只更新件数，明细模式下可以看到码、驿站和 `pickup_source: manual`。补录不会把单号或取件码发给菜鸟或其他平台，也不能代替驿站要求的身份码。
+
+仅支持已同步、有完整运单号、未结束且未提供取件码的在途、派送、待取或状态不明包裹。平台明确隐藏取件码时不提供补录入口。补录仅属于当前账号，最长显示 7 天。平台提供取件码、结束配送或完整同步中该包裹消失时清除。旧版本升级后，先完成一次同步再补录。
 
 ## 常见问题
 
-**需要登录两次吗？** 使用 Docker 版时，快递账号只在 Docker 授权。HA 读取其缓存，无需再添加购物账号。平台撤销授权后仍需本人重新登录。
+**网页有数据，HA 为什么只有数字？** 在「账号管理 → 接入 HA」查看现有令牌权限。只有数量权限时，按[接入说明](#接入说明)重新生成含明细的令牌，在 HA 重新配置。只有取件码缺失时先看 Docker 网页。
 
-**看到账号提示就要重新扫码吗？** 先切换到对应账号。临时令牌更新未完成时可等下一轮同步。限流、验证和登录过期请按[账号状态说明](docker/README.md#账号状态)分别处理。
+**包裹很多，为什么有些暂时没轨迹或取件码？** 菜鸟、淘宝、拼多多和小米按账号轮流查询详情，每轮最多处理 6 件。按默认间隔，9 件顺序稳定的包裹通常需要两轮才能查完。平台没有提供的码无法自动生成。
 
-**为什么 HA 只有数字，或看不到取件码？** 先看 Docker 网页是否有码，再检查令牌是否包含明细。已有明细令牌无需重建。[排查步骤](docker/README.md#常见问题)
+**件数为什么对不上？** Docker 默认每 30 分钟同步，HA 每分钟读取一次缓存。HA 排除隐藏件，已完成统计近 14 天，网页的搜索和筛选不会改变 HA 数量。全部账号会去重，各账号件数相加可能更大。
 
-**为什么提醒有延迟？** Docker 默认每 30 分钟同步平台，HA 每分钟读取缓存。首次读取和恢复连接不补发历史。[提醒排查](docker/automation.md#提醒排查)
+**扫码后显示 0 件或提示异常？** 先核对官网是否有订单，再按下方的账号状态处理。包裹列表可能来自上次同步。
 
-仅在可信局域网使用。请勿公开访问码、令牌、Cookie、真实取件码或未打码的截图。
+**怎么在自动化里取到码？** 明细授权下，「待取件」传感器的 `parcels` 属性可包含 `pickup_station` 和 `pickup_code`。各账号设备有 `sync_state` 和 `last_sync` 可供排查。[提醒未触发](automation.md#提醒排查)
 
-[Docker 更新日志](docker/CHANGELOG.md) · [原集成更新日志](CHANGELOG.md) · [隐私与安全](SECURITY.md) · [开发文档](CONTRIBUTING.md)
+## 账号状态
 
-基于 [O96u/ParcelHelper](https://github.com/O96u/ParcelHelper) 及其非官方 Android 移植版二次开发。[来源与致谢](NOTICE.md) · [GPL-3.0-only](LICENSE)
+在 HA 的「裹迹 Docker」里切换到有提示的账号，查看原因和上次成功时间。点「打开裹迹」进入 Docker 网页，打开 **账号管理** 查看该账号更详细的提示。只读令牌仅用于 HA 访问 Docker，快递账号异常时无需重建令牌。
+
+| 看到的提示 | 建议操作 |
+| --- | --- |
+| 临时令牌更新未完成 | 菜鸟或淘宝本次没有完成续期。保留上次结果。已开启定时同步的账号会按原间隔再试，无需重复扫码。 |
+| 连接异常、部分同步 | 检查网络，等待下一轮。部分同步时，本次读到的包裹仍可查看。 |
+| 平台限流、需要验证 | 该账号已暂停自动同步。限流时先等待，验证时按官网提示处理。恢复后在「账号管理」对该账号点一次「同步」。 |
+| 需重新登录 | 先核对官方订单页，确实失效时在原账号点「重新登录」，无需删除账号。 |
+
+0.2.0 已标为「需重新登录」的账号会保留原状态。升级后若官网可正常查看订单、没有限流或验证提示，可在该账号点一次「同步」核对。请勿连续尝试。
+
+反馈只需提供版本、平台、状态和上次成功的大概时间。不要公开账号名称、Cookie、访问码、令牌或运单信息。
+
+## 运维
+
+<details>
+<summary>备份、更新、访问码重置与运行环境</summary>
+
+- 先停服务，再备份整个 `guotrace_private` 命名卷和 `.env`。应用数据挂载在 `/data`，更换目录时保留 Compose 项目名和卷。不要执行 `docker compose down -v`。
+- [更新容器与连接器](automation.md#升级)。修改 `.env` 中的 `INTERVAL`（15 至 1440 分钟）或 `PORT` 后执行 `docker compose up -d`。健康检查为 `GET /health`。
+- 忘记访问码时，在另一个空目录运行 `python3 /原目录/setup_local.py`，记下新安装码。仅将新文件的 `ADMIN_SHA256` 替换到原 `.env`，回原目录执行 `docker compose up -d --force-recreate guotrace`。用新安装码解锁后重新设置访问码。请勿删除数据卷。
+- 应用记录与加密密钥在同一卷，浏览器资料由目录权限保护。NAS 管理员及完整备份持有者可以访问这些信息。商品图片可能从平台加载。
+- Compose 容器以非 root 用户运行，根文件系统只读，丢弃 Linux 能力。HAOS 应用以 root 初始化专用数据目录，再降权运行网页服务。容器内 Chromium 未启用自身沙箱，登录窗口限制为对应平台域名，只操作物流相关页面。
+- 进入 `docker/` 目录，安装 `requirements.txt` 后运行 `python -m unittest discover -s tests -v`。前端测试 `tests/ui_smoke.py` 和 `tests/panel_smoke.py` 还需要本机 Chromium 或 Edge，可用 `TEST_BROWSER_BIN` 指定路径。测试只用虚构数据。
+
+</details>
+
+[原 HA 集成版](https://github.com/bilezhou/homeassistant-guotrace/blob/main/docs/start.md) · [来源与致谢](NOTICE.md) · [GPL-3.0-only](LICENSE) · [地图数据许可](docker/static/atlas-license.txt)
+
+[问题反馈](https://github.com/bilezhou/guotrace-docker/issues/new/choose) · [隐私说明](SECURITY.md) · [开发与发布](CONTRIBUTING.md)
+
+本项目由AI自动维护
+
+## 支持项目
 
 <details>
 <summary>☕ 请我喝杯咖啡</summary>
