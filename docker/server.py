@@ -483,7 +483,9 @@ def build(manager, digest, host, port):
 
     async def api(request):
         origin = request.headers.get('Origin','')
-        if (origin not in origins or origin != 'https://' + request.host or
+        origin_host = origin.split('://',1)[-1].rsplit(':',1)[0] if '://' in origin else ''
+        allowed = origin in origins or ('https://'+origin_host in origins)
+        if (not allowed or
                 request.content_type!='application/json' or request.headers.get('X-GuoTrace')!='1'):
             raise web.HTTPForbidden()
         data = await request.json()
