@@ -440,9 +440,14 @@ def build(manager, digest, host, port):
     origins = {'https://' + x + ':' + str(port) for x in {host,'127.0.0.1','localhost'}}
     extra = os.getenv('ALLOWED_ORIGINS', '')
     for item in extra.split(','):
-        item = item.strip()
-        if item:
-            origins.add(item if item.startswith('http') else 'https://' + item)
+        item = item.strip().rstrip('/')
+        if not item:
+            continue
+        full = item if item.startswith('http') else 'https://' + item
+        origins.add(full)
+        # Also allow this domain on this port (browser Origin includes the port).
+        host_base = full.split('://', 1)[1].rsplit(':', 1)[0]
+        origins.add('https://' + host_base + ':' + str(port))
 
     @web.middleware
     async def protect(request, handler):
