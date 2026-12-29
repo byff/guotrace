@@ -1,7 +1,7 @@
 ﻿{
   "domain": "guotrace_bridge",
   "name": "裹迹 Docker · GuoTrace Bridge",
-  "version": "0.4.16",
+  "version": "0.4.17",
   "codeowners": [
     "@bilezhou"
   ],
