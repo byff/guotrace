@@ -560,9 +560,9 @@ function workspace(mode,key,out,tip,account,draft){
   frame.addEventListener('mousedown',e=>{dragStart=[pt(e)]});
   frame.addEventListener('mousemove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}});
   frame.addEventListener('mouseup',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
-  frame.addEventListener('touchstart',e=>{e.preventDefault();e.stopPropagation();dragStart=[pt(e)]},{passive:false});
-  frame.addEventListener('touchmove',e=>{e.preventDefault();e.stopPropagation();if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}},{passive:false});
-  frame.addEventListener('touchend',e=>{e.preventDefault();e.stopPropagation();if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}},{passive:false});
+  frame.addEventListener('touchstart',e=>{dragStart=[pt(e)]},{passive:true});
+  frame.addEventListener('touchmove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}},{passive:true});
+  frame.addEventListener('touchend',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
   $('#frame').onwheel=e=>{if(Date.now()-last>450){last=Date.now();tick({wheel:e.deltaY})}};
  }
  if(mode!=='sms')tick();
