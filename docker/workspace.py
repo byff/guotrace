@@ -197,16 +197,26 @@ class Workspace:
     async def _fill_login(self, page):
         if not (self.username and self.password):
             raise Notice('请提供用户名和密码。')
-        user_input = (await page.query_selector(
-            'input[name="loginId"], input#fm-snick, input[name="username"], input#loginname')) \
-            or await page.query_selector('input[type="text"]')
-        pwd_input = await page.query_selector('input[type="password"]')
+        # Official login pages render their form through JavaScript after the
+        # navigation commits; poll every frame until both fields appear.
+        user_input = pwd_input = None
+        for _ in range(24):
+            for frame in page.frames:
+                user_input = (await frame.query_selector(
+                    'input[name="loginId"], input#fm-snick, input[name="username"], '
+                    'input#loginname, input[type="text"]'))
+                pwd_input = await frame.query_selector('input[type="password"]')
+                if user_input and pwd_input:
+                    break
+            if user_input and pwd_input:
+                break
+            await asyncio.sleep(1)
         if not (user_input and pwd_input):
             raise Notice('登录页表单未加载完成，请稍后重试。')
         await user_input.fill(self.username)
         await pwd_input.fill(self.password)
         submit = await page.query_selector(
-            'button[type="submit"], .btn-submit, input[type="submit"], .J-Submit, .login-btn')
+            'button[type="submit"], .btn-submit, input[type="submit"], .J-Submit, .login-btn, .btn-img')
         if submit:
             await submit.click()
         self.deadline = time.monotonic() + 90
