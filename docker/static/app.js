@@ -452,7 +452,7 @@ function add(a,draft){
       if(!$('#username').value.trim())throw Error('请填写登录用户名');
       if(!$('#pwd').value)throw Error('请填写登录密码');
       const out=await api('begin',{...args,username:$('#username').value,password:$('#pwd').value});
-      workspace('password',key,out,'已自动填入账号密码并提交。若官网出现滑块或验证码，请在画面上拖动完成验证，然后点「保存并同步」。',a,args);return
+      workspace('password',key,out,'已自动填入账号密码并提交。若官网出现滑块或验证码，请在画面上拖动完成验证。若未自动提交，请直接点击画面中的「登录」按钮，然后点「保存并同步」。',a,args);return
      }
      const gen=flowGeneration;
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
@@ -531,7 +531,7 @@ function workspace(mode,key,out,tip,account,draft){
     if(id!==token||waiting)return;
     box=r.box;failures=0;retry.hidden=true;save.disabled=false;
     showFrame();
-    state.textContent=r.scanned?'已扫码，请在京东 App 确认登录。已确认请稍候。':box?'请用京东 App 扫码并在手机上确认':'完成官网授权后，请保存并同步。';
+    state.textContent=r.scanned?'已扫码，请在京东 App 确认登录。已确认请稍候。':box?(mode==='password'?'登录页已加载：若未自动提交，请点击画面中的「登录」按钮。':'请用京东 App 扫码并在手机上确认'):'完成官网授权后，请保存并同步。';
    }else{
     const r=await api('check',{token:id});
     if(id!==token)return;

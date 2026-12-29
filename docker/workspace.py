@@ -217,8 +217,14 @@ class Workspace:
             raise Notice('登录页表单未加载完成，请稍后重试。')
         await user_input.fill(self.username)
         await pwd_input.fill(self.password)
-        submit = await page.query_selector(
-            'button[type="submit"], .btn-submit, input[type="submit"], .J-Submit, .login-btn, .btn-img')
+        submit = None
+        for frame in (page if hasattr(page, 'frames') else [page]):
+            submit = (await frame.query_selector(
+                'button[type="submit"], .btn-submit, input[type="submit"], '
+                '.J-Submit, .login-btn, .btn-img, .btn-login, .password-login, .sign-btn')) \
+                or await frame.query_selector('xpath=//button[contains(.,"登录") or contains(.,"Log In")]')
+            if submit:
+                break
         if submit:
             await submit.click()
         self.deadline = time.monotonic() + 90
