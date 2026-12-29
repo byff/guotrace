@@ -232,6 +232,21 @@ class Workspace:
             raise Notice('登录页表单未加载完成，请稍后重试。')
         await user_input.fill(self.username)
         await pwd_input.fill(self.password)
+        # Auto-check "agree to terms" and "keep me logged in" if present.
+        for frame in page.frames:
+            for sel in ('input[type="checkbox"].agree-checkbox', '.agree-checkbox input[type="checkbox"]',
+                        'input[type="checkbox"]', '.checkbox input[type="checkbox"]'):
+                cb = await frame.query_selector(sel)
+                if cb and not await cb.is_checked():
+                    try:
+                        await cb.click()
+                    except Exception:
+                        pass
+            for txt in ('保持登录', '记住我', '保持登录状态', 'keep me signed in', 'remember me'):
+                try:
+                    await frame.click(f'xpath=//label[contains(.,"{txt}") or contains(.,"{txt}")]//ancestor::label//input[@type="checkbox"]', timeout=500)
+                except Exception:
+                    pass
         submit = None
         frames = page.frames if hasattr(page, 'frames') else [page]
         for frame in frames:
