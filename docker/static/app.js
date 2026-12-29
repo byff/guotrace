@@ -555,11 +555,14 @@ function workspace(mode,key,out,tip,account,draft){
   zoom.onclick=()=>{enlarge=!enlarge;showFrame()};
   retry.onclick=()=>{failures=0;retry.hidden=true;state.textContent='重新获取中…';tick()};
   $('#home').onclick=()=>{failures=0;tick({home:true})};
-  const pt=e=>{const b=e.target.getBoundingClientRect();return [Math.floor((e.clientX-b.left)*out.width/b.width),Math.floor((e.clientY-b.top)*out.height/b.height)]};
+  const pt=e=>{const t=e.touches?e.touches[0]:e,b=e.target.getBoundingClientRect();return [Math.floor((t.clientX-b.left)*out.width/b.width),Math.floor((t.clientY-b.top)*out.height/b.height)]};
   let dragStart=null;
-  frame.addEventListener('mousedown',e=>{dragStart=pt(e)});
+  frame.addEventListener('mousedown',e=>{dragStart=[pt(e)]});
   frame.addEventListener('mousemove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}});
   frame.addEventListener('mouseup',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
+  frame.addEventListener('touchstart',e=>{dragStart=[pt(e)]},{passive:true});
+  frame.addEventListener('touchmove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}},{passive:true});
+  frame.addEventListener('touchend',()=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
   $('#frame').onwheel=e=>{if(Date.now()-last>450){last=Date.now();tick({wheel:e.deltaY})}};
  }
  if(mode!=='sms')tick();
