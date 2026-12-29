@@ -211,10 +211,12 @@ class Manager:
                 await self.end()
                 return {}
             if action == 'frame':
+                logging.info('Client frame poll for %s', flow.site)
                 return await flow.screen(data)
             if action == 'check':
                 return await flow.check()
             if action == 'save':
+                logging.info('Client save attempt for %s (%s)', flow.site, flow.action)
                 self.limit(('bind', flow.token), 5, 300)
                 creds = await flow.credentials(data)
                 profile = flow.profile if flow.context else ''
