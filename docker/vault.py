@@ -46,6 +46,7 @@ class Vault:
                 salt = secrets.token_bytes(16)
                 replace(salt_file, salt)
             self.cipher = Fernet(_scrypt_key(passphrase, salt))
+            self.accounts = {}
             if self.db.exists():
                 try:
                     self.accounts = json.loads(self.cipher.decrypt(self.db.read_bytes()))
