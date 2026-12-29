@@ -2140,7 +2140,7 @@ class WebOrderClient(BaseProvider):
             raise CainiaoRateLimitError("京东访问频繁，请稍后再试")
         if re.search(r"安全验证|请完成验证|访问受限|账号存在风险|账号异常", prefix):
             raise CainiaoVerificationRequired(f"{provider_name(self.platform)}要求安全验证")
-        if not self._mobile and not re.search(r"orderList|我的订单|订单列表|order-tb", text, re.I):
+        if not self._mobile and not re.search(r"orderList|我的订单|订单列表|order-tb|order\.jd\.com|trade\.m\.jd\.com", text, re.I):
             raise CainiaoResponseError("京东未返回订单页")
         if re.search(r"passport|login|登录", final.path, re.IGNORECASE) and not re.search(r"我的订单|订单列表", prefix):
             raise CainiaoAuthError(f"{provider_name(self.platform)}登录已失效")
@@ -2151,7 +2151,7 @@ class WebOrderClient(BaseProvider):
         body_text = " ".join(collector.text)[:250_000]
         if not parcels and re.search(r"请(?:先|重新)?登录后查看订单|登录(?:状态)?已失效", body_text):
             raise JdLoginRequired("京东登录已失效，请重新登录")
-        pattern = re.compile(r"(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|配送单号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])")
+        pattern = re.compile(r"(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])")
         for match in pattern.finditer(body_text):
             tracking = match.group(1)
             if tracking.upper() in seen or not _valid_tracking(tracking):

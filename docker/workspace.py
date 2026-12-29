@@ -270,10 +270,11 @@ class Workspace:
         SLIDER_SEL = (
             '.slider-btn', '.slider_handler', '.btn_slide', '.nc_1_btn',
             '.nc_iconfont', '.nc_scale', '.nc_1_n1z', '.nc_1__scale_text',
-            'span[class*="slider"]', 'div[class*="slider-btn"]',
+            'div[class*="slider-btn"]', 'div[class*="slider_handler"]',
             '.JDJRV-slide-btn', '.slide-btn', '.slide_handler',
+            '.nc_iconfont', '.btn_slide',
         )
-        for _ in range(10):
+        for _ in range(6):
             await asyncio.sleep(1.5)
             for frame in page.frames:
                 for sel in SLIDER_SEL:

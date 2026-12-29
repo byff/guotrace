@@ -438,9 +438,9 @@ function add(a,draft){
     const args={site:key,id:a?.id||'',name:name.value,method:k};
     const el=e.currentTarget;el.textContent=k==='web'?'正在启动浏览器，请稍候…':'正在连接…';
     const started=Date.now();
-    const progress=k==='web'?setInterval(()=>{
-     el.textContent='正在打开官网 · '+Math.floor((Date.now()-started)/1000)+' 秒'
-    },1000):null;
+    const progress=setInterval(()=>{
+     el.textContent='正在连接 · '+Math.floor((Date.now()-started)/1000)+' 秒'
+    },1000);
     try{
      if(k==='cookie'){
       if(!$('#cookie').value.trim())throw Error('请填写 Cookie');

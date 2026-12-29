@@ -20,7 +20,7 @@ _CARDS = r"""(() => {
     if (/请完成安全验证|请先完成验证|请拖动滑块|访问受限|账号存在风险|账号异常|安全校验/.test(text) ||
         /verify|risk|challenge|captcha|safecheck/i.test(location.pathname)) return {state:"check"};
     if (login || /请(?:先|重新)?登录后查看订单|登录(?:状态)?已失效/.test(text)) return {state:"login"};
-    const selector = '[class*="orderCard-"],.order-item,.order_item,.orderItem,.order-card,.order_box,.order-tb tbody[id^="tb-"]';
+    const selector = '[class*="orderCard-"],[class*="order-card"],[class*="orderCard"],.order-item,.order_item,.orderItem,.order-card,.order_box,.order-tb tbody[id^="tb-"],[class*="order-list"]>[class*="item"],[class*="orderItem"]>[class*="card"],[class*="OrderCard"],[class*="order_card"]';
     const cards = Array.from(document.querySelectorAll(selector)).filter(c=>!c.querySelector(selector) && c.getClientRects().length);
     if (!cards.length) {
         const empty = document.querySelector('[class*="emptyStateWrapper"],.order-empty,.order_empty');
@@ -32,6 +32,12 @@ _CARDS = r"""(() => {
         const signedOut = /请登录|登录后再|点击登录|重新登录/.test(message);
         if (!signedOut && (noOrders.test(message) || (empty && emptyCart.test(message))))
             return {state:"empty", site, rows:[]};
+        // Fallback: if CSS selectors found nothing but the page text contains
+        // tracking numbers, extract them directly from the body text.
+        const fbCodes = [...new Set(Array.from(text.matchAll(/(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
+        if (fbCodes.length) {
+            return {state:"orders", site, rows:fbCodes.slice(0,40).map((code,i)=>({i,title:"",image:"",status:"",date:"",codes:[code],carrier:"",pickupCode:"",event:"",estimatedDeliveryDesc:""}))};
+        }
         return {state:"loading", incomplete:Boolean(empty && empty.getClientRects().length)};
     }
     const rows = cards.slice(0,40).map((card,i) => {
@@ -43,7 +49,7 @@ _CARDS = r"""(() => {
            .map(el=>el.innerText||"").join("\n");
         const hints = ["本人已签收","本人签收","已取件","待取件","待自提","已入柜","已入库","驿站代收","已签收","已送达","已完成","派送中","运输中","待揽收","待发货","已发货","已出库","已揽收","已取消"];
         const ticket = logistics.match(/(?:取件码|取货码)\s*[:：]\s*([A-Za-z0-9-]{3,15})(?![A-Za-z0-9*＊-])/);
-        const codes = [...new Set(Array.from(logistics.matchAll(/(?:物流单号|运单号码?|快递单号|运单编号|配送单号|货运单号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
+        const codes = [...new Set(Array.from(logistics.matchAll(/(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
         const carrier = ["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>logistics.includes(v))||"";
         const eta = logistics.match(/预计(?:于|在)?\s*(?:今天|今日|明天|明日|后天|\d{1,2}月\d{1,2}日)\s*(?:(?:上午|下午|晚上)?\s*\d{1,2}(?::\d{2}|点|时)前?)?\s*(?:送达|到达|送到)/);
         const event = codes.length===1 ? hints.find(s=>logistics.includes(s)) || "" : "";
@@ -65,7 +71,7 @@ _DETAILS = r"""(() => {
     if(/验证身份|请完成安全验证|请先完成验证|请拖动滑块|访问受限|账号存在风险|安全校验/.test(text) ||
        /verify|risk|challenge|captcha|safecheck/i.test(location.pathname))return {check:true};
     if(!/订单跟踪|订单信息|物流详情|物流信息|订单详情/.test(text))return null;
-    const codes=Array.from(text.matchAll(/(?:物流单号|运单号码?|快递单号|运单编号|配送单号|货运单号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]);
+    const codes=Array.from(text.matchAll(/(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]);
     const carrier=["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>text.includes(v)) || "";
     const traces=[];
     // Date headings can be shared by consecutive rows within one shipment.
@@ -126,7 +132,7 @@ def _details(page, index):
         opened = page.view("""(() => {
             if(location.protocol!=="https:" || location.port ||
                !["order.jd.com","trade.m.jd.com"].includes(location.hostname))return false;
-            const selector = '[class*="orderCard-"],.order-item,.order_item,.orderItem,.order-card,.order_box,.order-tb tbody[id^="tb-"]';
+            const selector = '[class*="orderCard-"],[class*="order-card"],[class*="orderCard"],.order-item,.order_item,.orderItem,.order-card,.order_box,.order-tb tbody[id^="tb-"],[class*="order-list"]>[class*="item"],[class*="orderItem"]>[class*="card"],[class*="OrderCard"],[class*="order_card"]';
             const card=Array.from(document.querySelectorAll(selector)).filter(c=>!c.querySelector(selector) && c.getClientRects().length)[%d];
             if(!card)return false;
             const links=Array.from(card.querySelectorAll('a[href]')).filter(el=>/^(订单详情|查看物流|物流详情)$/.test(el.innerText.trim()));
