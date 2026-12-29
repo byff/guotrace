@@ -452,6 +452,8 @@ function add(a,draft){
       if(!$('#username').value.trim())throw Error('请填写登录用户名');
       if(!$('#pwd').value)throw Error('请填写登录密码');
       const out=await api('begin',{...args,username:$('#username').value,password:$('#pwd').value});
+      if(!modal.open){await api('close',{token:out.token});return}
+      token=out.token;
       workspace('password',key,out,'已自动填入账号密码并提交。若官网出现滑块或验证码，请在画面上拖动完成验证。若未自动提交，请直接点击画面中的「登录」按钮，然后点「保存并同步」。',a,args);return
      }
      const gen=flowGeneration;
