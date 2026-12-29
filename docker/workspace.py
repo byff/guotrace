@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import io
+import logging
 import os
 import secrets
 import shutil
@@ -218,7 +219,8 @@ class Workspace:
         await user_input.fill(self.username)
         await pwd_input.fill(self.password)
         submit = None
-        for frame in (page if hasattr(page, 'frames') else [page]):
+        frames = page.frames if hasattr(page, 'frames') else [page]
+        for frame in frames:
             submit = (await frame.query_selector(
                 'button[type="submit"], .btn-submit, input[type="submit"], '
                 '.J-Submit, .login-btn, .btn-img, .btn-login, .password-login, .sign-btn')) \
@@ -226,7 +228,12 @@ class Workspace:
             if submit:
                 break
         if submit:
-            await submit.click()
+            try:
+                await submit.click()
+            except BrowserError:
+                # An agreement or challenge dialog may cover the button; leave the
+                # page open for the operator to finish on the shared screen.
+                logging.info('Login submit covered by an overlay; waiting for manual step')
         self.deadline = time.monotonic() + 90
 
     def _login_host(self):
