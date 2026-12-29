@@ -406,8 +406,8 @@ function renderAccounts(){
  }
 }
 function edit(a){
- panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><label class="check"><input id="followAll" type="checkbox" '+(a.follow_all?'checked':'')+'>默认关注这个账号的全部包裹</label><p>单件关注设置优先。HA 提醒需另建 Docker 版蓝图自动化。</p><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
- $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked,follow_all:$('#followAll').checked});modal.close();await update()},e.currentTarget);
+ panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><label class="check"><input id="followAll" type="checkbox" '+(a.follow_all?'checked':'')+'>默认关注这个账号的全部包裹</label><label class="check"><input id="autoR" type="checkbox" '+(a.auto_relogin?'checked':'')+'>Cookie失效时自动用密码登录</label><p>单件关注设置优先。HA 提醒需另建 Docker 版蓝图自动化。</p><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
+ $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked,follow_all:$('#followAll').checked});await api('set_relogin',{id:a.id,auto_relogin:$('#autoR').checked});modal.close();await update()},e.currentTarget);
  $('#remove').onclick=e=>run(async()=>{if(confirm('确认移除「'+a.name+'」及本地保存的数据？')){await api('remove',{id:a.id});modal.close();await update()}},e.currentTarget)
 }
 function add(a,draft){

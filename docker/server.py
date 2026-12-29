@@ -67,7 +67,8 @@ class WebSession:
 
 def visible(account):
     result = {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message',
-                                       'method', 'jd_site', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
+                                       'method', 'jd_site', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch',
+                                       'auto_relogin')}
     result['rows'] = list(display_rows(account))
     return result
 
@@ -285,7 +286,7 @@ class Manager:
         # waiting for a manual QR scan. Rate limited to avoid hammering a dead account.
         creds = old.get('creds') or {}
         if (self.flow or not creds.get('password') or old['site'] not in ('taobao', 'cainiao', 'jd')
-                or not self._relogin_allowed(aid)):
+                or not old.get('auto_relogin', True) or not self._relogin_allowed(aid)):
             return fresh
         flow = Workspace(self.store.path, 'auto-relogin', old['site'], 'password', old['name'], aid,
                          creds.get('username', ''), creds['password'])
@@ -419,6 +420,12 @@ class Manager:
                 follow = data.get('follow_all',account.get('follow_all',False)) is True
                 self.store.put(aid, {**account, 'name':name, 'enabled':enabled, 'follow_all':follow})
                 return {}
+            if action == 'set_relogin':
+                auto = data.get('auto_relogin') is True
+                if not (account.get('creds') or {}).get('password'):
+                    raise Notice('该账号没有保存登录密码，无法自动重新登录。')
+                self.store.put(aid, {**account, 'auto_relogin': auto})
+                return {'ok': True}
             pid = data.get('parcel')
             row = next((r for r in account['rows'] if r['parcel_id']==pid), None)
             if row is None:
