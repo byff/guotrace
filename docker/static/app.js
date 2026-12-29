@@ -1,8 +1,8 @@
 import {mountMap} from '/guotrace/guotrace-map.js';
 const $ = s=>document.querySelector(s);
 const sites={cainiao:"菜鸟",taobao:"淘宝",jd:"京东",pdd:"拼多多",fengchao:"丰巢",xiaomi:"小米快递"};
-const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信验证码'};
-const modes={cainiao:['qr','web','cookie'],taobao:['qr','web','cookie'],jd:['web','cookie'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
+const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信验证码',password:'账号密码'};
+const modes={cainiao:['qr','web','cookie','password'],taobao:['qr','web','cookie','password'],jd:['web','cookie','password'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
 const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
 const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
 const states={ok:'同步正常',partial:'部分同步',token_refresh:'临时令牌更新未完成',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
@@ -430,8 +430,9 @@ function add(a,draft){
     '<a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a>';
    $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p>'+cookieHelp+'<label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
     k==='sms'?'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>':
+    k==='password'?'<label>登录用户名<input id="username" autocomplete="username" placeholder="手机号或邮箱"></label><label>登录密码<input id="pwd" type="password" autocomplete="current-password" placeholder="登录密码"></label><p class="fine">登录成功后自动保存 Cookie 并同步。以后 Cookie 失效时会自动用这个密码重新登录，密码加密存储在本地。</p>':
     '<p>'+tips[key]+(k==='web'?' 网页可点击，不能输入密码。需要文本输入时请改用 Cookie。':' 二维码有效期由平台决定。')+'</p>')+
-    (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:'发送验证码',qr:'获取二维码'})[k]+'</button>';
+    (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:'发送验证码',qr:'获取二维码',password:'自动登录并同步'})[k]+'</button>';
    $('#start').onclick=e=>run(async()=>{
     if(!name.value.trim())throw Error('请填写账号名称');
     const args={site:key,id:a?.id||'',name:name.value,method:k};
@@ -445,6 +446,14 @@ function add(a,draft){
       if(!$('#cookie').value.trim())throw Error('请填写 Cookie');
       if(key==='jd')args.jd_source=$('#jdSource').value;
       const result=await api('import',{...args,text:$('#cookie').value});
+      modal.close();toast('已保存，读取到 '+result.count+' 条记录。'+(result.message||''));await update();return
+     }
+     if(k==='password'){
+      if(!$('#username').value.trim())throw Error('请填写登录用户名');
+      if(!$('#pwd').value)throw Error('请填写登录密码');
+      const out=await api('begin',{...args,username:$('#username').value,password:$('#pwd').value});
+      toast('正在自动登录并同步，请稍候…');
+      const result=await api('save',{token:out.token});
       modal.close();toast('已保存，读取到 '+result.count+' 条记录。'+(result.message||''));await update();return
      }
      const gen=flowGeneration;

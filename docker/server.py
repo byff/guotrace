@@ -88,6 +88,8 @@ class Manager:
         self.refresh_config = self._load_refresh()
         for aid in self.store.accounts:
             self.deadlines[aid] = self.next_deadline(aid)
+        self.relogin_attempts = defaultdict(list)
+        self.relogin_failures = {}
 
     def _load_refresh(self):
         path = self.store.path / 'refresh.json'
@@ -177,12 +179,21 @@ class Manager:
                     creds = manual(site, str(data.get('text', '')), jd_source=data.get('jd_source', 'auto'))
                     return await self.bind(site, name, aid, creds, 'cookie')
                 method = data.get('method')
+                username = password = ''
                 if method == 'web' and self.jobs:
                     raise Notice('正在同步账号，请稍后打开网页登录窗口。')
+                if method == 'password':
+                    if site not in ('taobao', 'cainiao', 'jd'):
+                        raise Notice('该平台暂不支持密码登录。')
+                    username = str(data.get('username', '')).strip()
+                    password = str(data.get('password', ''))
+                    if not username or not password:
+                        raise Notice('请填写用户名和密码。')
                 if method == 'sms':
                     self.limit('sms', 1, 90)
                     self.limit('smsday', 5, 86400)
-                flow = self.flow = Workspace(self.store.path, user, site, method, name, aid)
+                flow = self.flow = Workspace(self.store.path, user, site, method, name, aid,
+                                             username=username, password=password)
                 try:
                     if aid and method == 'web' and not data.get('clean'):
                         async with self.locks[aid]:
@@ -210,7 +221,8 @@ class Manager:
                 try:
                     if profile:
                         await flow.close_browser()
-                    return await self.bind(flow.site, flow.name, flow.replace_id, creds, flow.action, profile)
+                    return await self.bind(flow.site, flow.name, flow.replace_id, creds, flow.action,
+                                          profile, flow.password, flow.username)
                 except CainiaoResponseError:
                     if flow.site == 'jd' and profile:
                         raise Notice('已收到京东授权，但未能核实国内订单列表。请稍后查看京东官网「我的订单」，无需连续扫码。') from None
@@ -219,7 +231,12 @@ class Manager:
                     await self.end()
             raise Notice('不支持此操作。')
 
-    async def bind(self, site, name, old_id, creds, method, profile=''):
+    async def bind(self, site, name, old_id, creds, method, profile='', password='', username=''):
+        if password:
+            # Sealed inside the vault alongside the cookie; never returned to clients.
+            creds = {**creds, 'password': password}
+            if username:
+                creds['username'] = username
         uid = fingerprint(site, creds)
         if any(k != old_id and a['uid'] == uid for k,a in self.accounts.items()):
             raise Notice('这个账号已经添加，请在原账号上选择重新登录。')
@@ -255,8 +272,49 @@ class Manager:
                 state, message = failure(exc)
                 fresh = {**old, 'state':state, 'message':message}
                 logging.warning('Sync %s / %s / %s',old['site'],state,type(exc).__name__)
+                if state == 'expired':
+                    fresh = await self._try_relogin(aid, old, fresh)
             self.deadlines[aid] = self.next_deadline(aid)
             self.store.put(aid, {**fresh, 'attempt':NOW()})
+
+    async def _try_relogin(self, aid, old, fresh):
+        # A stored password lets the daemon restore the session by itself instead of
+        # waiting for a manual QR scan. Rate limited to avoid hammering a dead account.
+        creds = old.get('creds') or {}
+        if (self.flow or not creds.get('password') or old['site'] not in ('taobao', 'cainiao', 'jd')
+                or not self._relogin_allowed(aid)):
+            return fresh
+        flow = Workspace(self.store.path, 'auto-relogin', old['site'], 'password', old['name'], aid,
+                         creds.get('username', ''), creds['password'])
+        try:
+            await flow.open(http(), '')
+            new_creds = await flow.credentials({})
+            merged = {**creds, **new_creds}
+            candidate = {**old, 'creds': merged, 'method': 'password'}
+            async with asyncio.timeout(130):
+                verified = await read_account(candidate)
+            self.relogin_failures.pop(aid, None)
+            logging.info('Auto-relogin success for %s', aid[:8])
+            return verified
+        except Exception as exc:
+            self.relogin_failures[aid] = NOW()
+            logging.warning('Auto-relogin failed for %s: %s', aid[:8], type(exc).__name__)
+            return fresh
+        finally:
+            await flow.close()
+
+    def _relogin_allowed(self, aid):
+        now = NOW()
+        attempts = [t for t in self.relogin_attempts.get(aid, []) if now - t < 86400]
+        failed_at = self.relogin_failures.get(aid, 0)
+        if len(attempts) >= 3:
+            logging.info('Auto-relogin skipped for %s (daily limit)', aid[:8])
+            return False
+        if failed_at and now - failed_at < 21600:
+            logging.info('Auto-relogin skipped for %s (backoff after failure)', aid[:8])
+            return False
+        self.relogin_attempts[aid] = attempts + [now]
+        return True
 
     def schedule(self, aid, force=False):
         a = self.accounts[aid]

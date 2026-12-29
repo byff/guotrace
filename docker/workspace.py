@@ -88,9 +88,10 @@ def browser_login(site, rows):
 
 
 class Workspace:
-    def __init__(self, base, owner, site, action, name, replace_id):
+    def __init__(self, base, owner, site, action, name, replace_id, username='', password=''):
         self.owner, self.site, self.action = owner, site, action
         self.name, self.replace_id = name, replace_id
+        self.username, self.password = username, password
         self.token = secrets.token_hex(20)
         self.profile = secrets.token_hex(32)
         self.directory = base / ('guotrace-jd-' + self.profile)
@@ -108,6 +109,30 @@ class Workspace:
 
     async def open(self, session, phone, previous=None):
         self.session = session
+        if self.action == 'password' and self.site in ('taobao', 'cainiao', 'jd'):
+            # Headless form login: fill the official login page, submit, and
+            # wait for the redirect that proves the session is valid.
+            self.directory.mkdir(mode=0o700)
+            self.pw = await async_playwright().start()
+            w, h = self.size
+            self.context = await self.pw.chromium.launch_persistent_context(
+                str(self.directory), executable_path=os.environ.get('BROWSER_BIN', '/usr/bin/chromium'),
+                headless=True, timeout=85000, accept_downloads=False, service_workers='block', locale='zh-CN',
+                timezone_id='Asia/Shanghai', viewport={'width': w, 'height': h},
+                args=['--disable-sync', '--disable-background-networking', '--disable-extensions',
+                      '--disk-cache-size=33554432', '--disable-features=Translate'],
+            )
+            await self.context.route('**/*', self._filter)
+            page = self.page()
+            if self.site in ('taobao', 'cainiao'):
+                login = ('https://login.taobao.com/havanaone/login/login.htm?bizName=taobao&f=top&redirectURL='
+                         + quote(portal(self.site), safe=''))
+            else:
+                login = 'https://passport.jd.com/login/login.aspx?ReturnUrl=' + quote(portal('jd'), safe='')
+            await page.goto(login, wait_until='commit', timeout=32000)
+            await self._fill_login(page)
+            self.deadline = time.monotonic() + 300
+            return {'width': w, 'height': h}
         if self.action == 'web' and self.site in SITES:
             if previous:
                 # Only reuse this account's own private directory. Work on a copy so
@@ -168,6 +193,37 @@ class Workspace:
     async def home(self):
         page = self.page()
         await page.goto(portal(self.site), wait_until='commit', timeout=32000)
+
+    async def _fill_login(self, page):
+        if not (self.username and self.password):
+            raise Notice('请提供用户名和密码。')
+        user_input = (await page.query_selector(
+            'input[name="loginId"], input#fm-snick, input[name="username"], input#loginname')) \
+            or await page.query_selector('input[type="text"]')
+        pwd_input = await page.query_selector('input[type="password"]')
+        if not (user_input and pwd_input):
+            raise Notice('登录页表单未加载完成，请稍后重试。')
+        await user_input.fill(self.username)
+        await pwd_input.fill(self.password)
+        submit = await page.query_selector(
+            'button[type="submit"], .btn-submit, input[type="submit"], .J-Submit, .login-btn')
+        if submit:
+            await submit.click()
+        self.deadline = time.monotonic() + 90
+
+    def _login_host(self):
+        return {'taobao': 'login.taobao.com', 'cainiao': 'login.taobao.com',
+                'jd': 'passport.jd.com'}[self.site]
+
+    async def _wait_off_login(self, page):
+        for _ in range(90):
+            if time.monotonic() > self.deadline:
+                raise Notice('登录超时或失败，请检查账号密码后重试。')
+            await asyncio.sleep(1)
+            host = (urlsplit(page.url).hostname or '').lower()
+            if host != self._login_host():
+                return
+        raise Notice('登录超时或失败，请检查账号密码后重试。')
 
     async def _jd_binding(self):
         # Only inspect credentials already scoped to the chosen domestic order page.
@@ -271,6 +327,8 @@ class Workspace:
     async def credentials(self, data):
         if self.context:
             # Do not visit or read any profile outside the one created for this transaction.
+            if self.action == 'password':
+                await self._wait_off_login(self.page())
             rows = await self.context.cookies([portal(self.site)])
             return browser_login(self.site, rows)
         if self.verified:

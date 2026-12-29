@@ -11,6 +11,7 @@ services:
       ADMIN_SHA256: ${ADMIN_SHA256:?Run python setup_local.py first}
       INTERVAL: ${INTERVAL:-30}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      MASTER_PASSPHRASE: ${MASTER_PASSPHRASE:-}
     volumes:
       - guotrace_private:/data
     shm_size: 384m
