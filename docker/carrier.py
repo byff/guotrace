@@ -4,13 +4,13 @@ import hashlib
 import re
 from pathlib import Path
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 from engine.api import (CainiaoAuthError, CainiaoVerificationRequired, CainiaoRateLimitError, CainiaoTokenError,
                         CainiaoConnectionError, CainiaoError, parse_cookie_header)
 from engine.providers import create_provider_client, JdInternationalRedirect
-from engine.web_login import import_session, manual_cookie
+from engine.web_login import SessionImportError, import_session, manual_cookie
 from engine.models import DetailRotation
 from pickup import reconcile
 from workspace import Notice
@@ -20,10 +20,21 @@ def http():
     return ClientSession(cookie_jar=DummyCookieJar(), timeout=ClientTimeout(total=26))
 
 
-def manual(site, text):
+def manual(site, text, *, jd_source="auto"):
     if site == 'xiaomi':
         return {'cookie': manual_cookie(text)}
-    if site in ('taobao', 'cainiao', 'jd', 'pdd'):
+    if site == 'jd':
+        try:
+            return import_session(site, text, jd_source=jd_source)
+        except SessionImportError as exc:
+            messages = {
+                'web_mixed_accounts': '京东登录字段冲突，请使用同一个账号、同一个订单页的一次请求。',
+                'web_wrong_site': '请使用京东国内站「我的订单」列表页，不能使用其他站点的请求。',
+                'web_jd_source': 'Cookie 来源与所选入口不匹配，请核对电脑或手机网页，并使用国内订单列表页。',
+                'web_jd_incomplete': '京东 Cookie 缺少所选入口的登录字段。电脑网页需要 pin 和 thor，手机网页需要 pt_pin 和 pt_key。',
+            }
+            raise Notice(messages.get(exc.code, '未识别到京东 Cookie，请核对订单列表页请求头中的 Cookie 值。')) from None
+    if site in ('taobao', 'cainiao', 'pdd'):
         return import_session(site, text)
     raise Notice("请选择该平台支持的登录方式。")
 
@@ -92,6 +103,8 @@ def serialize(snapshot, entry):
 def fingerprint(site, credentials):
     # Only stable, account-specific identifiers can bind a new login to an old account.
     c = parse_cookie_header(credentials.get('cookie', ''))
+    if site == 'jd' and c.get('pt_pin') and c.get('pin') and unquote(c['pt_pin']) != unquote(c['pin']):
+        raise Notice('京东登录字段属于不同账号，已停止读取，请在原账号重新登录。')
     value = {'cainiao': c.get('unb'), 'taobao': c.get('unb'),
              'pdd': c.get('pdd_user_id') or c.get('pdduid'),
              'jd': c.get('pt_pin') or c.get('pin'), 'xiaomi': credentials.get('user_id') or c.get('cUserId'),
@@ -101,11 +114,50 @@ def fingerprint(site, credentials):
         value = 'legacy:' + c['lgc'] + ':' + c['tracknick']
     if not value:
         raise Notice('未取得可核对的账号标识，请确认登录的是本人订单页，或换用完整 Cookie。')
-    from urllib.parse import unquote
     return hashlib.sha256((site + ':' + unquote(value)).encode()).hexdigest()
 
 
+DETAIL_LIMIT = 6
+MAP_FIELDS = ('origin_city', 'destination_city', 'route_cities')
+
+
+async def backfill_history(client, account, rows, remaining):
+    """Use spare detail slots on this account only, never overwrite delivery state."""
+    done = {row['parcel_id'] for row in rows if row['canonical_status'] in ('delivered', 'picked_up')}
+    checked = done.intersection(account.get('map_checked', ()))
+    if remaining <= 0 or account.get('import_hidden'):
+        return sorted(checked), ''
+    hidden = set(account.get('hidden', ()))
+    for row in rows:
+        pid = row['parcel_id']
+        if pid not in done or pid in checked or pid in hidden or not row.get('tracking_number'):
+            continue
+        if len(row.get('route_cities') or ()) > 1 or len(row.get('timeline') or ()) > 1:
+            continue
+        try:
+            detail = await client.async_shipping_detail(row['tracking_number'])
+        except CainiaoTokenError:
+            return sorted(checked), 'token_refresh'
+        except CainiaoRateLimitError:
+            return sorted(checked), 'limited'
+        except CainiaoAuthError:
+            raise
+        except CainiaoError:
+            break
+        checked.add(pid)
+        if detail.get('timeline'):
+            row['timeline'] = [event.as_dict() for event in detail['timeline']]
+        for key in MAP_FIELDS:
+            if detail.get(key):
+                row[key] = detail[key]
+        remaining -= 1
+        if not remaining:
+            break
+    return sorted(checked), ''
+
+
 async def read_account(account):
+    started = time.monotonic()
     site, creds = account['site'], account['creds']
     uid = fingerprint(site, creds)
     if account.get('uid', uid) != uid:
@@ -120,7 +172,7 @@ async def read_account(account):
         if site == 'jd' and account.get('profile') and client.site == 'desktop':
             client.browser_profile = account['profile']
         # The first real list request is also the login check. Do not request it twice.
-        snapshot = await client.async_fetch_snapshot(account['name'], detail_limit=6)
+        snapshot = await client.async_fetch_snapshot(account['name'], detail_limit=DETAIL_LIMIT)
         if snapshot.stale:
             raise Notice('平台只返回旧数据，未替换现有登录。')
         if snapshot.jd_order_state == 'international_redirect':
@@ -128,6 +180,17 @@ async def read_account(account):
         if snapshot.jd_order_state in ('verification', 'security_check'):
             raise CainiaoVerificationRequired()
         issue = getattr(client, 'sync_issue', '') if site in ('taobao', 'cainiao') else ''
+        if site == 'jd' and not snapshot.parcels:
+            if snapshot.jd_order_state == 'no_waybill' and any(r.get('tracking_number') for r in account.get('rows', ())):
+                raise Notice('京东订单暂未提供可识别的运单号，已保留上次记录。请在国内订单详情中核对发货进度。')
+            messages = {
+                'list_incomplete': '京东订单页未加载完整，暂时无法确认数量。请在官网核对「全部订单」，无需反复登录。',
+                'mobile_no_waybill': '京东手机网页通过了账号检查，但没读到运单。请核对手机网页的订单，或使用同账号的电脑网页入口。',
+                'renderer_unavailable': '京东网页需要动态加载，当前浏览器组件不可用。请检查裹迹 Docker 或 HAOS 应用版本。',
+                'page_unreadable': '京东网页未显示可识别的订单列表。请核对国内订单页，稍后再同步。',
+            }
+            if snapshot.jd_order_state in messages:
+                raise Notice(messages[snapshot.jd_order_state])
         if snapshot.partial and not (snapshot.parcels or snapshot.untracked_orders or snapshot.order_summary):
             if issue == 'limited':
                 raise CainiaoRateLimitError()
@@ -136,21 +199,41 @@ async def read_account(account):
             raise Notice('平台没有返回可核实的列表，已保留原数据。')
         if snapshot.account_id != client.account_id:
             raise Notice('返回的账号与绑定信息不符，已停止保存。')
-        updated = dict(creds, **client.credential_updates)
-        if fingerprint(site, updated) != uid:
+        if fingerprint(site, dict(creds, **client.credential_updates)) != uid:
             raise Notice('续期返回了其他账号，已拒绝覆盖。')
         rows = serialize(snapshot, account['id'])
         previous = {r['parcel_id']: r for r in account.get('rows', [])}
         for row in rows:
             old = previous.get(row['parcel_id'])
-            if old and not row.get('timeline') and old.get('timeline'):
-                row['timeline'] = old['timeline']
+            if old and old.get('tracking_number') == row.get('tracking_number'):
+                for key in ('timeline', *MAP_FIELDS):
+                    if not row.get(key) and old.get(key):
+                        row[key] = old[key]
+        checked = account.get('map_checked', [])
+        if site in ('cainiao', 'taobao') and rotation and not snapshot.partial:
+            used = len(rotation.checked)
+            spare = min(2 if used else DETAIL_LIMIT, DETAIL_LIMIT - used)
+            # Keep the optional pass inside the manager's 130 s sync deadline.
+            budget = min(12, 115 - (time.monotonic() - started))
+            if budget > 0:
+                try:
+                    async with asyncio.timeout(budget):
+                        checked, issue = await backfill_history(client, account, rows, spare)
+                except TimeoutError:
+                    pass
+                if issue:
+                    snapshot.partial = True
+        updated = dict(creds, **client.credential_updates)
+        if fingerprint(site, updated) != uid:
+            raise Notice('续期返回了其他账号，已拒绝覆盖。')
         result = {**account, 'creds': updated, 'uid': uid, 'rows': rows, 'last': int(time.time()),
                   'state': 'partial' if snapshot.partial else 'ok',
                   'message': '部分页面未返回，仅显示本次读到的记录。' if snapshot.partial else '',
                   'changed': int(time.time()) if updated != creds else account.get('changed', 0)}
         if rotation:
             result['detail_cursor'] = rotation.cursor
+            if site in ('cainiao', 'taobao'):
+                result['map_checked'] = checked
         reconcile(result, previous, rotation, snapshot.partial)
         if snapshot.partial and issue == 'token_refresh':
             result['message'] = '临时令牌更新未完成，已保留本次读到的记录。请等待下次同步。'
@@ -166,6 +249,10 @@ async def read_account(account):
                     hidden.add(row['parcel_id'])
                     pending.discard(digest)
             result.update(import_hidden=sorted(pending), hidden=sorted(hidden))
+        if site == 'jd':
+            result['jd_site'] = client.site
+            if snapshot.order_summary.get('unresolved') and rows:
+                result['message'] = '京东部分订单信息不完整，只显示本次能确认的包裹和待发货商品。'
         if site == 'jd' and not rows:
             if snapshot.jd_order_state == 'empty':
                 result['message'] = '京东国内订单页显示暂无订单。'

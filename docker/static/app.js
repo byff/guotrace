@@ -302,7 +302,7 @@ async function showMap(entries,gen){
  const box=$('#map');
  box.innerHTML='<div class="gt-map-count"></div><div class="gt-map-stage"><canvas></canvas><div class="gt-map-pins"></div><div class="gt-map-empty" hidden>暂无定位</div><div class="gt-map-preview" hidden></div><div class="gt-zoom"><button data-zoom="in">＋</button><button data-zoom="out">−</button><button data-zoom="fit">⌖</button></div><small class="gt-atlas">Natural Earth · city-geo</small></div><div class="gt-map-key" hidden><span>扫描节点</span><span>计划方向</span> 城市示意</div><div class="gt-map-info"></div>';
  try{
-  const mounted=await mountMap(box,entries,{version:1,current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
+  const mounted=await mountMap(box,entries,{version:1,missingHint:"暂无扫描城市，可点「查看物流 → 更新轨迹」",current:()=>gen===version,timestamp:stamp,dark:matchMedia('(prefers-color-scheme:dark)').matches,size:40,save:id=>selected=id,selected,details:detail,reveal:r=>r.node?.scrollIntoView({block:'nearest'})});
   if(gen===version)view=mounted;else mounted?.dispose()
  }catch{if(gen===version)box.textContent='地图暂时无法加载，请刷新重试。'}
 }
@@ -394,8 +394,9 @@ function renderAccounts(){
  for(const a of data.accounts){
   const card=document.createElement('article');card.className='account';
   const busy=data.busy.includes(a.id);
+  const source=a.site==='jd'&&a.method==='cookie'?(a.jd_site==='desktop'?' · 电脑网页':a.jd_site==='mobile'?' · 手机网页':''):'';
   card.innerHTML='<div class="line"><span class="site '+a.site+'">'+sites[a.site]+'</span><span class="badge '+(a.state!=='ok'?'other':'')+'">'+(busy?'同步中':!a.enabled?'已暂停':states[a.state])+'</span></div>'+
-   '<h2>'+esc(a.name)+'</h2><small>'+methods[a.method]+' · '+a.rows.length+' 条记录</small><p>上次成功　'+(date(a.last)||'暂无')+
+   '<h2>'+esc(a.name)+'</h2><small>'+methods[a.method]+source+' · '+a.rows.length+' 条记录</small><p>上次成功　'+(date(a.last)||'暂无')+
    '<br>凭据更新　'+(date(a.changed)||'暂无变化')+'</p><p class="warn">'+esc(a.message)+'</p>'+
    '<div class="btns"><button data-do="sync">同步</button><button data-do="login">重新登录</button><button data-do="edit">设置</button></div>';
   card.querySelector('[data-do=sync]').onclick=e=>run(()=>sync(a.id),e.currentTarget);
@@ -421,9 +422,13 @@ function add(a,draft){
   function use(k){
    for(const btn of $('#modes').children)btn.classList.toggle('active',btn.dataset.mode===k);
    const tips={jd:'请用京东 App 扫码，进入国内站「我的订单」。',pdd:'在拼多多订单页选择官网提供的授权入口。仅支持扫码或点击确认。',taobao:'使用手机淘宝扫码确认，授权后保存。',cainiao:'菜鸟包裹通过淘宝物流页授权，请用对应淘宝账号。',xiaomi:'用小米账号扫码授权小米快递。'};
-   const keys={jd:'京东国内站订单页完整 Cookie，含 pin 和 thor，或 pt_pin 和 pt_key。',taobao:'淘宝物流页的完整 Cookie，需包含 unb。',cainiao:'淘宝物流页的完整 Cookie，需包含 unb。',pdd:'拼多多订单页 Cookie，需包含 PDDAccessToken 和 pdd_user_id 或 pdduid。',xiaomi:'需包含同一账号的 cUserId 和 assistant_serviceToken 或 serviceToken。'};
+   const keys={jd:'请使用京东国内站「我的订单」列表页。电脑网页需要 pin 和 thor，手机网页需要 pt_pin 和 pt_key。请勿混用两个账号。',taobao:'淘宝物流页的完整 Cookie，需包含 unb。',cainiao:'淘宝物流页的完整 Cookie，需包含 unb。',pdd:'拼多多订单页 Cookie，需包含 PDDAccessToken 和 pdd_user_id 或 pdduid。',xiaomi:'需包含同一账号的 cUserId 和 assistant_serviceToken 或 serviceToken。'};
    const urls={jd:'https://order.jd.com/center/list.action',pdd:'https://mobile.yangkeduo.com/orders.html',taobao:'https://h5.m.taobao.com/mlapp/olist.html',cainiao:'https://h5.m.taobao.com/mlapp/olist.html',xiaomi:'https://account.xiaomi.com/'};
-   $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p><a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a><label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
+   const cookieHelp=key==='jd'?
+    '<label>Cookie 来源<select id="jdSource"><option value="auto">自动识别（两种都有时优先电脑）</option><option value="desktop">电脑网页</option><option value="mobile">手机网页</option></select></label>'+
+    '<div class="btns"><a href="'+urls.jd+'" target="_blank" rel="noreferrer">电脑订单页 ↗</a><a href="https://trade.m.jd.com/order/orderlist_jdm.shtml" target="_blank" rel="noreferrer">手机订单页 ↗</a></div>':
+    '<a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a>';
+   $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p>'+cookieHelp+'<label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
     k==='sms'?'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>':
     '<p>'+tips[key]+(k==='web'?' 网页可点击，不能输入密码。需要文本输入时请改用 Cookie。':' 二维码有效期由平台决定。')+'</p>')+
     (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:'发送验证码',qr:'获取二维码'})[k]+'</button>';
@@ -438,7 +443,9 @@ function add(a,draft){
     try{
      if(k==='cookie'){
       if(!$('#cookie').value.trim())throw Error('请填写 Cookie');
-      await api('import',{...args,text:$('#cookie').value});modal.close();toast('已验证并同步');await update();return
+      if(key==='jd')args.jd_source=$('#jdSource').value;
+      const result=await api('import',{...args,text:$('#cookie').value});
+      modal.close();toast('已保存，读取到 '+result.count+' 条记录。'+(result.message||''));await update();return
      }
      const gen=flowGeneration;
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
@@ -562,20 +569,31 @@ $('#ha').onclick=e=>run(async()=>{
  if(page==='accounts'&&!$('#main').hidden)bridgePanel(info)
 },e.currentTarget);
 function bridgePanel(info){
+ const days=[[0,'仅未完成'],[3,'近 3 天'],[7,'近 7 天'],[14,'近 14 天'],[30,'近 30 天'],[-1,'全部时间']];
+ const history=days.find(([d])=>d===(info.completed_days??14))?.[1]||'近 14 天';
  panel('接入 Home Assistant',
   '<p>① <a href="/ha-bridge.zip" download>下载裹迹 Docker 连接器 '+esc(data.updates?.current)+'</a>，把压缩包里的 custom_components/guotrace_bridge 放到 HA 配置目录的 custom_components 下，重启 HA。</p>'+
   '<p>已有连接器只需备份并覆盖原目录，无需重新生成令牌。开启「版本更新 → 每天自动检查一次」后，HA 的「连接器更新」实体也能提示新版本。</p>'+
   '<p>② 在 HA「设置 → 设备与服务 → 添加集成」搜索「裹迹 Docker」，输入下方地址和只读令牌。每分钟读取 NAS 已同步的结果。</p>'+
   '<p>③ 重启后刷新 HA，在侧边栏点「裹迹 Docker」查看地图。打开「设置 → 自动化与场景 → 蓝图」，选择新增待取件或包裹动态提醒。查看地图和使用动态提醒需要明细授权。</p>'+
   '<label>Docker 地址<input id="haAddress" readonly></label>'+
-  (info.active?'<p>已有令牌 · '+(info.details?'含包裹摘要和取件码':'仅状态和数量')+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
+  (info.active?'<p>已有令牌 · '+(info.full_tracking?'含明细和完整运单号':info.details?'含明细，运单脱敏':'仅状态和数量')+' · '+history+' · '+date(info.created)+' 创建</p>':'<p>暂未授权。令牌可读取所有账号的名称、同步状态和包裹数量，隐藏的包裹除外。</p>')+
   (info.key?'<label>只读令牌（仅显示一次）<textarea id="haKey" rows="3" readonly spellcheck="false"></textarea></label><p class="fine">请直接复制到自己的 HA，关闭后无法再次查看。</p>':'')+
   '<label class="check"><input id="haDetails" type="checkbox" '+(info.details?'checked':'')+'> 包含商品名、图片、城市路线、脱敏运单、驿站及取件码</label>'+
-  '<p class="fine">明细对有实体读取权限的人可见。权限在生成令牌时生效。重新生成或撤销会让旧令牌立即失效。</p>'+
+  '<label class="check"><input id="haTracking" type="checkbox" '+(info.full_tracking?'checked':'')+'> 额外允许完整运单号</label>'+
+  '<p class="fine">开启后，有权读取 HA 实体或只读接口的人可看到所有账号的完整单号，卡片隐藏也不例外。共用屏幕建议保持关闭。</p>'+
+  '<label>HA 已完成包裹范围<select id="haHistory">'+days.map(([d,t])=>'<option value="'+d+'" '+(t===history?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
+  '<p class="fine">仅影响 HA，不改变网页筛选。全部时间限已同步的记录。未完成件不受限。更改选项后需重新生成令牌，再到 HA 重新配置，旧令牌立即失效。</p>'+
   '<div class="bridge-buttons">'+(info.key?'<button id="haCopy" class="primary">复制令牌</button>':'')+
   '<button id="haCreate" '+(!info.key?'class="primary"':'')+'>'+(info.active?'重新生成':'生成只读令牌')+'</button>'+
   (info.active?'<button class="danger" id="haRevoke">撤销</button>':'')+'</div>');
  $('#haAddress').value=location.origin;
+ const details=$('#haDetails'),tracking=$('#haTracking');
+ function syncScope(){
+  tracking.disabled=!details.checked;
+  if(!details.checked)tracking.checked=false
+ }
+ details.onchange=syncScope;syncScope();
  if(info.key){
   const key=$('#haKey');key.value=info.key;
   $('#haCopy').onclick=async()=>{
@@ -587,7 +605,7 @@ function bridgePanel(info){
  const active=$('#haCreate');
  async function change(path){
   if(info.active&&!confirm('旧令牌将立即失效，确定继续吗？'))return;
-  const result=await api(path,{details:$('#haDetails').checked});
+  const result=await api(path,{details:details.checked,full_tracking:details.checked&&tracking.checked,completed_days:Number($('#haHistory').value)});
   if(modal.open&&active.isConnected)bridgePanel(result)
  }
  active.onclick=()=>run(()=>change('ha_create'),active);

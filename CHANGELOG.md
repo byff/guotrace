@@ -1,5 +1,24 @@
 # 裹迹 Docker 更新日志
 
+## Docker 版 0.4.5 · 2026-12-24
+
+- **京东网页登录**　[反馈 #4](https://github.com/bilezhou/guotrace-docker/issues/4) · 导入 Cookie 时可以指定电脑网页或手机网页。自动识别遇到同账号两套完整字段时优先电脑网页，账号管理会显示本次使用的入口。字段不完整或账号冲突时提示检查输入。
+- **订单识别和缓存**　京东部分卡片缺少状态时继续读取其余可确认的订单。有未能确认运单的已发货订单且本次没有读到任何运单时，保留上次已读到的包裹。官网明确返回空列表时仍正常更新。
+- **HAOS 迁移**　更正[换仓库步骤](https://github.com/bilezhou/guotrace-docker/blob/main/UPDATING.md#haos-应用)。新应用需新增连接器条目，误用「重新配置」时会提示正确入口。只更新 HACS 连接器时保留原条目。
+- **升级后**　已有账号能正常同步就不必重登。遇到问题请先看[京东网页排查步骤](https://github.com/bilezhou/guotrace-docker#京东网页-cookie)。本次无需更换 HA 只读令牌。
+
+## Docker 版 0.4.4 · 2026-12-24
+
+- **历史件补轨迹**　[反馈 #3](https://github.com/bilezhou/guotrace-docker/issues/3) · 菜鸟和淘宝优先查未完成件，有余量时分批补查已签收、已取件的路线。每轮仍最多查 6 件详情，跳过已隐藏的历史件。
+- **地图中转城市**　HA 现在会在平台路线的已知节点之间补入时间线里的扫描城市。保留同一包裹此前获取的城市路线，旧轨迹不会改写新状态。
+- **怎么查看**　更新 Docker 服务或 HAOS 应用和 HA 连接器，重启 HA。若只想查一件，可在 Docker 网页点「查看物流 → 更新轨迹」。[地图排查指南](https://github.com/bilezhou/guotrace-docker/blob/main/automation.md#地图上找不到包裹)
+
+## Docker 版 0.4.3 · 2026-12-24
+
+- **HA 完整运单号**　[反馈 #1](https://github.com/bilezhou/guotrace-docker/issues/1) · 在 Docker「接入 HA」中单独授权后，可在物流摘要里按需查看，也可用 `show_tracking_number: true` 在仪表盘卡片直接显示。原令牌继续脱敏。
+- **已完成包裹范围**　[反馈 #2](https://github.com/bilezhou/guotrace-docker/issues/2) · HA 可单独选仅未完成、近 3 / 7 / 14 / 30 天或全部已同步记录。默认仍是 14 天，未完成包裹不受限制。
+- **如何启用**　先更新 Docker 或 HAOS 应用和 HA 连接器。只有更改授权或时间范围时才需要重新生成令牌，并在 HA 的原连接器上重新配置。[完整单号和历史范围教程](https://github.com/bilezhou/guotrace-docker#完整单号和历史范围)
+
 ## Docker 版 0.4.2 · 2026-12-24
 
 - **网页和 HA 版本提醒**　版本文件超时时改查 GitHub Releases。两个渠道都失败时保留上次成功记录，开启每日检查后会在约 15 分钟后再试，最多补试两次。查件不受影响。

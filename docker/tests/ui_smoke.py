@@ -5,6 +5,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.async_api import async_playwright, expect
 from aiohttp import web
+from engine.jd_render import _CARDS
 from engine.models import Parcel, ParcelSnapshot, ParcelStatus, TrackingEvent
 from server import Manager, build
 from carrier import serialize
@@ -99,20 +100,55 @@ async def check():
                 m.updates.attempt = m.updates.checked = 0
                 await page.reload()
                 await page.wait_for_selector('.empty')
+            # A local fixture, with no navigation or requests to the provider.
+            fixture = await browser.new_page()
+            await fixture.set_content('<article class="order-item">加载中</article>'
+                '<article class="order-item"><span class="order-status">已发货</span>'
+                '<div class="logistics">京东物流 运单号：TEST123456</div></article>'
+                '<article class="order-item"><div class="logistics">运输中 快递单号：TEST765432</div></article>')
+            cards = await fixture.evaluate("location => " + _CARDS, {
+                "protocol": "https:", "hostname": "order.jd.com", "href": "https://order.jd.com/center/list.action"
+            })
+            await fixture.close()
+            assert cards["rows"][2]["status"] == "运输中" and cards["rows"][2]["codes"] == ["TEST765432"]
+            assert cards["rows"][0]["status"] == "" and cards["rows"][1]["codes"] == ["TEST123456"]
             await page.click('#add')
+            await page.select_option('#site','jd')
+            await page.click('[data-mode=cookie]')
+            await expect(page.locator('#jdSource')).to_have_value('auto')
+            await expect(page.locator('#method a')).to_have_count(2)
+            await page.set_viewport_size({'width':360,'height':760})
+            await page.select_option('#jdSource','mobile')
+            await page.fill('#cookie','pin=sample; thor=TEST_ONLY')
+            await page.click('#start')
+            await expect(page.locator('#toast')).to_contain_text('所选入口')
+            assert not m.accounts and await page.locator('#cookie').is_visible()
+            assert await page.evaluate('document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth+1')
+            await page.set_viewport_size({'width':1280,'height':850})
+            await page.click('[data-mode=web]')
             for platform in ['jd','pdd','cainiao','fengchao','xiaomi','taobao']:
                 await page.select_option('#site',platform)
                 assert await page.is_visible('#start')
             await page.click('#close')
             await page.click('[data-page=accounts]')
             await page.click('#ha')
+            await expect(page.locator('#haTracking')).to_be_disabled()
+            await expect(page.locator('#haHistory')).to_have_value("14")
             await page.check('#haDetails')
+            await page.check('#haTracking')
+            await page.uncheck('#haDetails')
+            await expect(page.locator('#haTracking')).not_to_be_checked()
+            await page.check('#haDetails')
+            await page.check('#haTracking')
+            await page.select_option('#haHistory','-1')
             await page.click('#haCreate')
             await page.wait_for_selector('#haKey')
             assert (await page.input_value('#haKey')).startswith('gt1.')
             await page.click('#close')
             await page.click('#ha')
             await page.wait_for_selector('#haRevoke')
+            await expect(page.locator('#haHistory')).to_have_value("-1")
+            await expect(page.locator('#haTracking')).to_be_checked()
             assert not await page.locator('#haKey').count()
             page.once("dialog", lambda d: asyncio.create_task(d.accept()))
             await page.click('#haRevoke')
@@ -287,6 +323,7 @@ async def check():
             await expect(page.locator('.parcel h3').filter(has_text='★')).to_have_count(2)
             await page.wait_for_selector('.gt-pin')
             await page.click('.parcel .gt-locate')
+            await expect(page.locator('.gt-map-info')).to_contain_text('上海 → 杭州')
             await snap('map')
             for width in [320,375,390,768,1400]:
                 await page.set_viewport_size({'width':width,'height':844})

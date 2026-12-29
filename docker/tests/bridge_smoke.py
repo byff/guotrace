@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 async def core():
-    settings = json.loads(sys.stdin.readline())
+    settings, replacement = json.loads(sys.stdin.readline())
     print('Loading Home Assistant test environment', flush=True)
     from homeassistant import bootstrap, core, loader
     from homeassistant.config_entries import SOURCE_USER, SOURCE_RECONFIGURE
@@ -52,9 +52,14 @@ async def core():
             key = next(e.entity_id for e in entities if e.unique_id.endswith("_all_ready_for_pickup"))
             status = hass.states.get(key)
             assert status.state == "1", status.state
+            assert status.attributes["has_full_tracking"] and status.attributes["completed_days"]==30
+            assert status.attributes["parcels"][0]["tracking_number"]=="DEMO12345"
             assert status.attributes["parcels"][0]["pickup_code"]=="DEMO-123"
             assert status.attributes["parcels"][0]["pickup_source"]=="manual"
             assert status.attributes["parcels"][0]["pickup_station"]=="模拟驿站"
+            parcel = status.attributes["parcels"][0]
+            assert parcel["route_cities"] == ["上海", "苏州", "杭州"]
+            assert "PRIVATE" not in str(parcel) and "timeline" not in parcel
             print("HA",__version__,"TLS verification + config + sensors + pickup OK",flush=True)
             await check_update(hass, entry, key, entities)
             await check_automations(hass, entry, key, entities, temp)
@@ -63,7 +68,24 @@ async def core():
             assert result["type"]=="abort" and result["reason"]=="reconfigure_successful"
             await hass.async_block_till_done()
             assert hass.states.get(key).state=="1"
+            # A valid token for another HAOS app must never replace the existing entry.
+            flow = await api.async_init("guotrace_bridge", context={"source":SOURCE_RECONFIGURE,"entry_id":entry.entry_id})
+            mismatch = await api.async_configure(flow["flow_id"], user_input=replacement)
+            assert mismatch["type"] == "abort" and mismatch["reason"] == "unique_id_mismatch"
+            assert dict(entry.data) == settings and hass.states.get(key).state == "1"
             assert await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done()
+            flow = await api.async_init("guotrace_bridge", context={"source":SOURCE_USER})
+            added = await api.async_configure(flow["flow_id"], user_input=replacement)
+            assert added["type"] == "create_entry"
+            await hass.async_block_till_done()
+            new_entry = added["result"]
+            assert new_entry.state == ConfigEntryState.LOADED and new_entry.unique_id != entry.unique_id
+            new_entities = er.async_entries_for_config_entry(er.async_get(hass), new_entry.entry_id)
+            new_key = next(e.entity_id for e in new_entities if e.unique_id.endswith("_all_ready_for_pickup"))
+            assert new_key != key and hass.states.get(new_key).state == "0"
+            assert await hass.config_entries.async_unload(new_entry.entry_id)
+            print("Migration: different instance refused on reconfigure, separate entry and sensors OK",flush=True)
             from homeassistant.components.frontend import DATA_PANELS
             assert "guotrace-docker" not in hass.data[DATA_PANELS]
             from homeassistant.components import frontend
@@ -174,7 +196,7 @@ async def check_automations(hass, entry, pickup, entities, temp):
     co.async_set_updated_data(copy.deepcopy(snapshot))
     await hass.async_block_till_done()
     assert set(record) == {"count","pickup","follow","1件快递到驿站了，请记得取件。"}, record
-    assert len(events)==1 and "DEMO-123" not in str(events) and "模拟驿站" not in str(events)
+    assert len(events)==1 and "DEMO-123" not in str(events) and "模拟驿站" not in str(events) and "DEMO12345" not in str(events)
     record.clear()
     row["scan_ref"] = "next"
     row["pickup_station"] = ""
@@ -204,29 +226,39 @@ async def fixture():
     from aiohttp import web
     from server import Manager, build
     from vault import tls
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as other:
         m=Manager(temp)
         m.store.put("demo",dict(id="demo", name="本地样例", site="jd", last=1234,
             enabled=False, state="ok", rows=[dict(parcel_id="test",title="样例",
-            canonical_status="in_transit",tracking_number="DEMO12345")]))
+            canonical_status="in_transit",tracking_number="DEMO12345",
+            route_cities=["上海","杭州"],timeline=[{"text":"到达杭州市"},{"text":"到达苏州市"},
+                {"text":"到达上海市，联系PRIVATE"}])]))
         await m.request('ticket',{'id':'demo','parcel':'test','code':'DEMO-123','station':'模拟驿站'},'fixture')
         runner=web.AppRunner(build(m,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445))
         await runner.setup()
         await web.TCPSite(runner,"127.0.0.1",0,ssl_context=tls(Path(temp),"127.0.0.1")).start()
+        second=None
         try:
-            payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":m.bridge.issue(True)["key"]}
+            payload={"url":"https://127.0.0.1:"+str(runner.addresses[0][1]),"token":m.bridge.issue(True,full_tracking=True,completed_days=30)["key"]}
+            fresh=Manager(other)
+            second=web.AppRunner(build(fresh,hashlib.sha256(os.urandom(32)).hexdigest(),"127.0.0.1",18445))
+            await second.setup()
+            await web.TCPSite(second,"127.0.0.1",0,ssl_context=tls(Path(other),"127.0.0.1")).start()
+            replacement={"url":"https://127.0.0.1:"+str(second.addresses[0][1]),"token":fresh.bridge.issue(True)["key"]}
             from bridge_api import bridge_zip
             bundle=Path(temp)/"bridge.zip"
             bundle.write_bytes(bridge_zip())
             process=await asyncio.create_subprocess_exec(sys.argv[1],"-B",__file__,"core",str(bundle),stdin=asyncio.subprocess.PIPE)
             try:
-                await asyncio.wait_for(process.communicate(json.dumps(payload).encode()+b"\n"),100)
+                await asyncio.wait_for(process.communicate(json.dumps([payload,replacement]).encode()+b"\n"),100)
             finally:
                 if process.returncode is None:
                     process.terminate()
                     await process.wait()
             assert process.returncode==0, process.returncode
         finally:
+            if second is not None:
+                await second.cleanup()
             await runner.cleanup()
 
 

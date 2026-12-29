@@ -67,7 +67,7 @@ class WebSession:
 
 def visible(account):
     result = {k: account.get(k) for k in ('id', 'name', 'site', 'last', 'state', 'message',
-                                       'method', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
+                                       'method', 'jd_site', 'changed', 'enabled', 'notes', 'hidden', 'attempt', 'follow_all', 'watch')}
     result['rows'] = list(display_rows(account))
     return result
 
@@ -174,7 +174,7 @@ class Manager:
                 if not aid and len(self.accounts) >= 30:
                     raise Notice('当前已达到 30 个账号上限。')
                 if action == 'import':
-                    creds = manual(site, str(data.get('text', '')))
+                    creds = manual(site, str(data.get('text', '')), jd_source=data.get('jd_source', 'auto'))
                     return await self.bind(site, name, aid, creds, 'cookie')
                 method = data.get('method')
                 if method == 'web' and self.jobs:
@@ -289,7 +289,11 @@ class Manager:
             return self.bridge.info()
         if action == 'ha_create':
             self.limit(('ha', user), 6, 90)
-            return self.bridge.issue(data.get('details'))
+            try:
+                return self.bridge.issue(data.get('details'), full_tracking=data.get('full_tracking'),
+                                         completed_days=data.get('completed_days', 14))
+            except ValueError as exc:
+                raise Notice('请重新选择 HA 已完成包裹的时间范围。') from exc
         if action == 'ha_revoke':
             return self.bridge.revoke()
         if action == 'list':
