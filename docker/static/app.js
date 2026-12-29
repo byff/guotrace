@@ -452,9 +452,7 @@ function add(a,draft){
       if(!$('#username').value.trim())throw Error('请填写登录用户名');
       if(!$('#pwd').value)throw Error('请填写登录密码');
       const out=await api('begin',{...args,username:$('#username').value,password:$('#pwd').value});
-      toast('正在自动登录并同步，请稍候…');
-      const result=await api('save',{token:out.token});
-      modal.close();toast('已保存，读取到 '+result.count+' 条记录。'+(result.message||''));await update();return
+      workspace('password',key,out,'已自动填入账号密码并提交。若官网出现滑块或验证码，请在画面上拖动完成验证，然后点「保存并同步」。',a,args);return
      }
      const gen=flowGeneration;
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
@@ -472,12 +470,12 @@ function add(a,draft){
  if(draft){name.value=draft.name;$('#modes [data-mode="'+draft.method+'"]')?.click()}
 }
 function workspace(mode,key,out,tip,account,draft){
- const id=token,web=mode==='web';
+ const id=token,web=mode==='web'||mode==='password';
  modal.classList.toggle('browser',web&&key!=='pdd');
  panel(sites[key]+'登录', (mode==='sms'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
   web?'<div class="line webnav"><span id="host">正在连接官网…</span><button class="link" id="zoomQr" hidden>放大扫码</button><button class="link" id="home">返回订单页</button></div>'+
   '<div id="loading" role="status">正在加载登录页，请稍候…</div><img hidden class="frame" id="frame" alt="官网授权页面"><canvas id="bigQr" width="480" height="480" hidden aria-label="京东官网扫码区域"></canvas>'+
-  '<p class="fine">'+tip+' 若平台要求输入密码或验证，请关闭并使用其他登录方式。</p>':
+  '<p class="fine">'+tip+(mode==='web'?' 若平台要求输入密码或验证，请关闭并使用其他登录方式。':'')+'</p>':
   '<img class="qr" alt="扫码登录" src="data:image/png;base64,'+out.image+'"><p>'+tip+'</p>')+
   '<div class="line"><p role="status" id="status">'+(mode==='qr'?'等待扫码':web?'等待官网画面':'确认后请保存登录状态')+'</p><button class="soft" id="retry" hidden>重试画面</button><button class="primary" id="commit" '+(mode==='sms'?'':'disabled')+'>保存并同步</button></div>');
  const state=$('#status'),save=$('#commit');
@@ -555,7 +553,11 @@ function workspace(mode,key,out,tip,account,draft){
   zoom.onclick=()=>{enlarge=!enlarge;showFrame()};
   retry.onclick=()=>{failures=0;retry.hidden=true;state.textContent='重新获取中…';tick()};
   $('#home').onclick=()=>{failures=0;tick({home:true})};
-  $('#frame').onclick=e=>{const b=e.target.getBoundingClientRect();tick({x:Math.floor((e.clientX-b.left)*out.width/b.width),y:Math.floor((e.clientY-b.top)*out.height/b.height)})};
+  const pt=e=>{const b=e.target.getBoundingClientRect();return [Math.floor((e.clientX-b.left)*out.width/b.width),Math.floor((e.clientY-b.top)*out.height/b.height)]};
+  let dragStart=null;
+  frame.addEventListener('mousedown',e=>{dragStart=pt(e)});
+  frame.addEventListener('mousemove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}});
+  frame.addEventListener('mouseup',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
   $('#frame').onwheel=e=>{if(Date.now()-last>450){last=Date.now();tick({wheel:e.deltaY})}};
  }
  if(mode!=='sms')tick();

@@ -131,6 +131,8 @@ class Workspace:
                 login = 'https://passport.jd.com/login/login.aspx?ReturnUrl=' + quote(portal('jd'), safe='')
             await page.goto(login, wait_until='commit', timeout=32000)
             await self._fill_login(page)
+            # Leave the deadline generous: the operator may need to solve a
+            # slider or image challenge on screen before the session is valid.
             self.deadline = time.monotonic() + 300
             return {'width': w, 'height': h}
         if self.action == 'web' and self.site in SITES:
@@ -285,7 +287,18 @@ class Workspace:
                 return progress
         if not allowed(self.site, page.url, True):
             raise Notice('登录页跳转到了不支持的地址。可返回订单页或改用其他方式。')
-        if 'x' in data:
+        drag = data.get('drag')
+        if drag:
+            # Slider challenges need a press-move-release gesture, not a click.
+            pts = [(int(p[0]), int(p[1])) for p in drag
+                   if isinstance(p, (list, tuple)) and len(p) >= 2][:40]
+            if pts:
+                await page.mouse.move(*pts[0])
+                await page.mouse.down()
+                for x, y in pts[1:]:
+                    await page.mouse.move(x, y)
+                await page.mouse.up()
+        elif 'x' in data:
             x, y = int(data['x']), int(data['y'])
             if not (0 <= x < self.size[0] and 0 <= y < self.size[1]):
                 raise Notice('点击位置无效。')
