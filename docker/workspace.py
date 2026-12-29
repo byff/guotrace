@@ -121,9 +121,16 @@ class Workspace:
                 headless=True, timeout=85000, accept_downloads=False, service_workers='block', locale='zh-CN',
                 timezone_id='Asia/Shanghai', viewport={'width': w, 'height': h},
                 args=['--disable-sync', '--disable-background-networking', '--disable-extensions',
-                      '--disk-cache-size=33554432', '--disable-features=Translate'],
+                      '--disk-cache-size=33554432', '--disable-features=Translate',
+                      '--disable-blink-features=AutomationControlled', '--no-sandbox'],
             )
             await self.context.route('**/*', self._filter)
+            await self.context.add_init_script(
+                'Object.defineProperty(navigator,"webdriver",{get:()=>undefined});'
+                'window.chrome={runtime:{}};'
+                'Object.defineProperty(navigator,"plugins",{get:()=>[1,2,3,4,5]});'
+                'Object.defineProperty(navigator,"languages",{get:()=>["zh-CN","zh","en"]});'
+            )
             page = self.page()
             if self.site in ('taobao', 'cainiao'):
                 login = ('https://login.taobao.com/havanaone/login/login.htm?bizName=taobao&f=top&redirectURL='
@@ -157,9 +164,16 @@ class Workspace:
                 timezone_id='Asia/Shanghai', viewport={'width': w, 'height': h},
                 is_mobile=self.site == 'pdd', has_touch=self.site == 'pdd',
                 args=['--disable-sync', '--disable-background-networking', '--disable-extensions',
-                      '--disk-cache-size=33554432', '--disable-features=Translate'],
+                      '--disk-cache-size=33554432', '--disable-features=Translate',
+                      '--disable-blink-features=AutomationControlled', '--no-sandbox'],
             )
             await self.context.route('**/*', self._filter)
+            await self.context.add_init_script(
+                'Object.defineProperty(navigator,"webdriver",{get:()=>undefined});'
+                'window.chrome={runtime:{}};'
+                'Object.defineProperty(navigator,"plugins",{get:()=>[1,2,3,4,5]});'
+                'Object.defineProperty(navigator,"languages",{get:()=>["zh-CN","zh","en"]});'
+            )
             if self.site == 'jd' and previous:
                 self.started_with = await self._jd_binding()
             if self.site in ('taobao', 'cainiao') and not previous:
