@@ -232,7 +232,7 @@ class Workspace:
             raise Notice('登录页表单未加载完成，请稍后重试。')
         await user_input.fill(self.username)
         await pwd_input.fill(self.password)
-        # Auto-check "agree to terms" and "keep me logged in" if present.
+        # Auto-check "agree to terms" and "保持" if present.
         for frame in page.frames:
             for sel in ('input[type="checkbox"].agree-checkbox', '.agree-checkbox input[type="checkbox"]',
                         'input[type="checkbox"]', '.checkbox input[type="checkbox"]'):
@@ -242,9 +242,9 @@ class Workspace:
                         await cb.click()
                     except Exception:
                         pass
-            for txt in ('保持登录', '记住我', '保持登录状态', 'keep me signed in', 'remember me'):
+            for txt in ('保持', '记住我', '保持登录', 'keep me signed in', 'remember me'):
                 try:
-                    await frame.click(f'xpath=//label[contains(.,"{txt}") or contains(.,"{txt}")]//ancestor::label//input[@type="checkbox"]', timeout=500)
+                    await frame.click(f'xpath=//label[contains(.,"{txt}")]//input[@type="checkbox"]', timeout=500)
                 except Exception:
                     pass
         submit = None
@@ -260,10 +260,43 @@ class Workspace:
             try:
                 await submit.click()
             except BrowserError:
-                # An agreement or challenge dialog may cover the button; leave the
-                # page open for the operator to finish on the shared screen.
                 logging.info('Login submit covered by an overlay; waiting for manual step')
+        # Auto-slide captcha if it appears after submit.
+        await self._auto_slider(page)
         self.deadline = time.monotonic() + 90
+
+    async def _auto_slider(self, page):
+        """Detect and auto-slide common slider captchas after login submit."""
+        SLIDER_SEL = (
+            '.slider-btn', '.slider_handler', '.btn_slide', '.nc_1_btn',
+            '.nc_iconfont', '.nc_scale', '.nc_1_n1z', '.nc_1__scale_text',
+            'span[class*="slider"]', 'div[class*="slider-btn"]',
+            '.JDJRV-slide-btn', '.slide-btn', '.slide_handler',
+        )
+        for _ in range(10):
+            await asyncio.sleep(1.5)
+            for frame in page.frames:
+                for sel in SLIDER_SEL:
+                    try:
+                        el = await frame.query_selector(sel)
+                        if not el:
+                            continue
+                        box = await el.bounding_box()
+                        if not box or box['width'] < 20 or box['height'] < 10:
+                            continue
+                        logging.info('Slider detected, auto-sliding')
+                        cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+                        await page.mouse.move(cx, cy)
+                        await page.mouse.down()
+                        for dx in range(1, 31):
+                            await page.mouse.move(cx + dx * 8, cy + (dx % 3 - 1) * 2)
+                            await asyncio.sleep(0.03)
+                        await page.mouse.up()
+                        await asyncio.sleep(1)
+                        return
+                    except Exception:
+                        continue
+        return
 
     def _login_host(self):
         return {'taobao': 'login.taobao.com', 'cainiao': 'login.taobao.com',
