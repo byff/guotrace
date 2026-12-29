@@ -194,6 +194,7 @@ class Manager:
                     self.limit('smsday', 5, 86400)
                 flow = self.flow = Workspace(self.store.path, user, site, method, name, aid,
                                              username=username, password=password)
+                logging.info('Client begin for %s (%s)', site, method)
                 try:
                     if aid and method == 'web' and not data.get('clean'):
                         async with self.locks[aid]:
