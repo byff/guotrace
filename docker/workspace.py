@@ -252,37 +252,77 @@ class Workspace:
                         if filled:
                             # Wait for SPA to process the input and enable the button
                             await asyncio.sleep(1)
-                            # 3. Check "同意服务协议" - click any element containing the text
-                            # Pinduoduo uses custom span/div checkboxes, not real inputs
-                            for attempt in range(5):
+                            # 3. Check "同意服务协议" - click at checkbox icon coordinates
+                            # Pinduoduo uses custom icon checkboxes; JS .click() doesn't trigger React.
+                            # Use Playwright native mouse.click() at real coordinates.
+                            for attempt in range(8):
                                 try:
-                                    # Approach 1: Click element containing "已阅读" text
-                                    clicked = await page.evaluate('''() => {
+                                    # Find the text node, get its position, click to the LEFT (icon position)
+                                    coords = await page.evaluate('''() => {
                                         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
                                         let node;
                                         while (node = walker.nextNode()) {
                                             const t = node.textContent || '';
-                                            if (/已阅读.*同意|同意.*协议|阅读.*同意/.test(t)) {
-                                                let el = node.parentElement;
-                                                // Click the checkbox icon (sibling/parent of text)
-                                                for (let i = 0; i < 3 && el; i++) {
-                                                    const icon = el.querySelector('span,div,i,svg');
-                                                    if (icon && (icon.className || '').toString().match(/check|box|agree|protocol/i)) {
-                                                        icon.click(); return 'icon';
-                                                    }
-                                                    el = el.parentElement;
-                                                }
-                                                // Fallback: click the text element's parent
-                                                node.parentElement?.click(); return 'parent';
+                                            if (/已阅读.*同意|同意.*协议/.test(t)) {
+                                                const rect = node.parentElement?.getBoundingClientRect();
+                                                if (rect) return {x: rect.x - 8, y: rect.y + rect.height/2, w: rect.width};
                                             }
                                         }
                                         return null;
                                     }''')
-                                    if clicked:
+                                    if coords:
+                                        # Click at icon position (left of text) and also try parent's left edge
+                                        await page.mouse.click(coords['x'], coords['y'])
+                                        await asyncio.sleep(0.3)
+                                        # Also try clicking the parent element's left edge
+                                        try:
+                                            parent_coords = await page.evaluate('''() => {
+                                                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                                                let node;
+                                                while (node = walker.nextNode()) {
+                                                    const t = node.textContent || '';
+                                                    if (/已阅读.*同意/.test(t)) {
+                                                        const parent = node.parentElement;
+                                                        if (parent) {
+                                                            const r = parent.getBoundingClientRect();
+                                                            return {x: r.x + 5, y: r.y + r.height/2};
+                                                        }
+                                                    }
+                                                }
+                                                return null;
+                                            }''')
+                                            if parent_coords:
+                                                await page.mouse.click(parent_coords['x'], parent_coords['y'])
+                                        except Exception:
+                                            pass
+                                        await asyncio.sleep(0.5)
+                                        # Verify it's checked
+                                        checked = await page.evaluate('''() => {
+                                            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                                            let node;
+                                            while (node = walker.nextNode()) {
+                                                const t = node.textContent || '';
+                                                if (/已阅读.*同意/.test(t)) {
+                                                    const parent = node.parentElement;
+                                                    if (parent) {
+                                                        const icon = parent.querySelector('span,i,svg,div');
+                                                        if (icon) {
+                                                            const cls = (icon.className || '').toString();
+                                                            if (/check|checked|active|on|selected/i.test(cls)) return true;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            return false;
+                                        }''')
+                                        if checked:
+                                            break
+                                    # Fallback: try clicking the text element directly
+                                    try:
+                                        await page.locator('text=已阅读').first.click(timeout=1500)
                                         break
-                                    # Approach 2: Use Playwright native click on text
-                                    await page.locator('text=已阅读').first.click(timeout=2000)
-                                    break
+                                    except Exception:
+                                        pass
                                 except Exception:
                                     await asyncio.sleep(0.5)
                             break
@@ -291,11 +331,24 @@ class Workspace:
                             phone_input = page.locator('input:visible').first
                             await phone_input.fill(phone, timeout=2000)
                             await asyncio.sleep(1)
-                            # Check agreement checkbox
-                            for attempt in range(5):
+                            # Check agreement checkbox via coordinate click
+                            for attempt in range(8):
                                 try:
-                                    await page.locator('text=已阅读').first.click(timeout=2000)
-                                    break
+                                    coords = await page.evaluate('''() => {
+                                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                                        let node;
+                                        while (node = walker.nextNode()) {
+                                            const t = node.textContent || '';
+                                            if (/已阅读.*同意|同意.*协议/.test(t)) {
+                                                const rect = node.parentElement?.getBoundingClientRect();
+                                                if (rect) return {x: rect.x - 8, y: rect.y + rect.height/2};
+                                            }
+                                        }
+                                        return null;
+                                    }''')
+                                    if coords:
+                                        await page.mouse.click(coords['x'], coords['y'])
+                                        break
                                 except Exception:
                                     await asyncio.sleep(0.5)
                             break
