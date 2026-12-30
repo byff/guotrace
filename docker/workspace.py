@@ -364,8 +364,22 @@ class Workspace:
         if not allowed(self.site, page.url, True):
             raise Notice('登录页跳转到了不支持的地址。可返回订单页或改用其他方式。')
         drag = data.get('drag')
-        if drag:
-            # Slider challenges need a press-move-release gesture, not a click.
+        phase = data.get('phase')
+        if drag and phase == 'down':
+            pts = [(int(p[0]), int(p[1])) for p in drag
+                   if isinstance(p, (list, tuple)) and len(p) >= 2][:2]
+            if pts:
+                await page.mouse.move(*pts[0])
+                await page.mouse.down()
+        elif drag and phase == 'move':
+            pts = [(int(p[0]), int(p[1])) for p in drag
+                   if isinstance(p, (list, tuple)) and len(p) >= 2][:2]
+            if pts:
+                await page.mouse.move(*pts[0])
+        elif phase == 'up':
+            await page.mouse.up()
+        elif drag:
+            # Backward compat: batch drag (down + moves + up)
             pts = [(int(p[0]), int(p[1])) for p in drag
                    if isinstance(p, (list, tuple)) and len(p) >= 2][:40]
             if pts:
@@ -385,6 +399,9 @@ class Workspace:
             await page.keyboard.press('Enter')
         if data.get('wheel'):
             await page.mouse.wheel(0, max(-540, min(540, int(data['wheel']))))
+        # Real-time drag: skip screenshot during move, only capture on up/release
+        if data.get('no_screen'):
+            return {'ok': True}
         # Capture the current viewport without waiting for web fonts or page load.
         if self.target != page:
             self.capture = await self.context.new_cdp_session(page)

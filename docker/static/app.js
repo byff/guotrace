@@ -557,13 +557,18 @@ function workspace(mode,key,out,tip,account,draft){
   retry.onclick=()=>{failures=0;retry.hidden=true;state.textContent='重新获取中…';tick()};
   $('#home').onclick=()=>{failures=0;tick({home:true})};
   const pt=e=>{const t=e.touches?e.touches[0]:e,b=e.target.getBoundingClientRect();return [Math.floor((t.clientX-b.left)*out.width/b.width),Math.floor((t.clientY-b.top)*out.height/b.height)]};
-  let dragStart=null;
-  frame.addEventListener('mousedown',e=>{e.preventDefault();dragStart=[pt(e)]});
-  frame.addEventListener('mousemove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}});
-  frame.addEventListener('mouseup',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
-  frame.addEventListener('touchstart',e=>{dragStart=[pt(e)]},{passive:true});
-  frame.addEventListener('touchmove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}},{passive:true});
-  frame.addEventListener('touchend',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
+  let dragStart=null,dragging=false;
+  // Lightweight drag sender: no frameBusy, short timeout, fire-and-forget
+  async function dragSend(extra){
+   if(!id||token!==id||!modal.open)return;
+   try{await api('frame',{token:id,...extra},AbortSignal.timeout?AbortSignal.timeout(5000):undefined)}catch(e){}
+  }
+  frame.addEventListener('mousedown',e=>{e.preventDefault();dragging=true;dragSend({drag:[pt(e)],phase:'down',no_screen:1})});
+  frame.addEventListener('mousemove',e=>{if(dragging&&Date.now()-last>40){last=Date.now();dragSend({drag:[pt(e)],phase:'move',no_screen:1})}});
+  frame.addEventListener('mouseup',e=>{if(dragging){dragging=false;tick({drag:[],phase:'up'})}});
+  frame.addEventListener('touchstart',e=>{dragging=true;dragSend({drag:[pt(e)],phase:'down',no_screen:1})},{passive:true});
+  frame.addEventListener('touchmove',e=>{if(dragging&&Date.now()-last>40){last=Date.now();dragSend({drag:[pt(e)],phase:'move',no_screen:1})}},{passive:true});
+  frame.addEventListener('touchend',e=>{if(dragging){dragging=false;tick({drag:[],phase:'up'})}});
   $('#frame').onwheel=e=>{if(Date.now()-last>450){last=Date.now();tick({wheel:e.deltaY})}};
   // Keyboard input: visible text input + send button (works on mobile)
   const kbfocus=$('#kbfocus'),kbSend=$('#kbSend');
