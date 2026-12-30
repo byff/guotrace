@@ -223,6 +223,17 @@ class Workspace:
                 for _ in range(20):
                     await asyncio.sleep(0.5)
                     try:
+                        # 1. Click "手机登录" tab if present
+                        await page.evaluate('''() => {
+                            const els = document.querySelectorAll('a,button,div,span,li');
+                            for (const el of els) {
+                                const t = (el.innerText || '').trim();
+                                if (t === '手机登录' || t === '手机号登录' || t === '短信登录') {
+                                    el.click(); return;
+                                }
+                            }
+                        }''')
+                        # 2. Fill phone number
                         filled = await page.evaluate('''(p) => {
                             const inputs = document.querySelectorAll('input');
                             for (const inp of inputs) {
@@ -237,6 +248,19 @@ class Workspace:
                             return false;
                         }''', phone)
                         if filled:
+                            # 3. Check "同意服务协议" checkbox
+                            await page.evaluate('''() => {
+                                const cbs = document.querySelectorAll('input[type=checkbox],.checkbox,.check');
+                                for (const cb of cbs) {
+                                    if (!cb.checked) {
+                                        const label = cb.closest('label') || cb.parentElement;
+                                        const t = (label?.innerText || '').toLowerCase();
+                                        if (/同意|协议|条款|服务/.test(t)) {
+                                            cb.click(); return;
+                                        }
+                                    }
+                                }
+                            }''')
                             break
                     except Exception:
                         pass
