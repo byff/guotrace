@@ -194,7 +194,7 @@ class Workspace:
                 self.challenge = await FengchaoClient.async_send_code(session, phone)
                 return {'sent': True}
             # Pinduoduo SMS login: open the login page in headless browser,
-            # user enters phone + SMS code on the live screen view.
+            # auto-fill phone number, user enters SMS code on the live screen view.
             self.directory.mkdir(mode=0o700)
             self.pw = await async_playwright().start()
             w, h = self.size
@@ -214,7 +214,32 @@ class Workspace:
                 'Object.defineProperty(navigator,"plugins",{get:()=>[1,2,3,4,5]});'
                 'Object.defineProperty(navigator,"languages",{get:()=>["zh-CN","zh","en"]});'
             )
-            await self.home()
+            # Navigate to the Pinduoduo login page and auto-fill phone number
+            page = self.page()
+            login_url = 'https://mobile.yangkeduo.com/login.html?from=' + quote('https://mobile.yangkeduo.com/orders.html', safe='')
+            await page.goto(login_url, wait_until='commit', timeout=32000)
+            # Wait for login form to render, then fill phone number
+            if phone:
+                for _ in range(20):
+                    await asyncio.sleep(0.5)
+                    try:
+                        filled = await page.evaluate('''(p) => {
+                            const inputs = document.querySelectorAll('input');
+                            for (const inp of inputs) {
+                                const t = (inp.placeholder || inp.getAttribute('aria-label') || '').toLowerCase();
+                                if (/手机|电话|号码|phone/i.test(t) || inp.type === 'tel') {
+                                    inp.focus(); inp.value = p;
+                                    inp.dispatchEvent(new Event('input', {bubbles:true}));
+                                    inp.dispatchEvent(new Event('change', {bubbles:true}));
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }''', phone)
+                        if filled:
+                            break
+                    except Exception:
+                        pass
             self.deadline = time.monotonic() + 300
             return {'width': w, 'height': h}
         raise Notice('该平台不支持这个登录方式。')

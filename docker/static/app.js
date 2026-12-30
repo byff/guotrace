@@ -429,7 +429,7 @@ function add(a,draft){
     '<div class="btns"><a href="'+urls.jd+'" target="_blank" rel="noreferrer">电脑订单页 ↗</a><a href="https://trade.m.jd.com/order/orderlist_jdm.shtml" target="_blank" rel="noreferrer">手机订单页 ↗</a></div>':
     '<a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a>';
    $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p>'+cookieHelp+'<label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
-    k==='sms'?(key==='pdd'?'<label>拼多多手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后打开拼多多登录页，请在画面上输入收到的短信验证码。</p>':'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>'):
+    k==='sms'?(key==='pdd'?'<label>拼多多手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后自动打开拼多多登录页并填入手机号。请在画面上输入收到的短信验证码。</p>':'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>'):
     k==='password'?'<label>登录用户名<input id="username" autocomplete="username" placeholder="手机号或邮箱"></label><label>登录密码<input id="pwd" type="password" autocomplete="current-password" placeholder="登录密码"></label><p class="fine">登录成功后自动保存 Cookie 并同步。以后 Cookie 失效时会自动用这个密码重新登录，密码加密存储在本地。</p>':
     '<p>'+tips[key]+(k==='web'?' 网页可点击，不能输入密码。需要文本输入时请改用 Cookie。':' 二维码有效期由平台决定。')+'</p>')+
     (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:key==='pdd'?'打开登录页':'发送验证码',qr:'获取二维码',password:'自动登录并同步'})[k]+'</button>';
@@ -460,7 +460,7 @@ function add(a,draft){
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
      if(!modal.open||gen!==flowGeneration){await api('close',{token:out.token});return}
      token=out.token;
-     workspace(k,key,out,tips[key],a,args)
+     workspace(k,key,out,k==='sms'&&key==='pdd'?'手机号已自动填入。请在画面上点击「获取验证码」，输入收到的短信验证码后点「保存并同步」。':tips[key],a,args)
     }finally{clearInterval(progress);el.textContent='再次尝试'}
    },e.currentTarget)
   }
@@ -534,7 +534,7 @@ function workspace(mode,key,out,tip,account,draft){
     if(id!==token||waiting)return;
     box=r.box;failures=0;retry.hidden=true;save.disabled=false;
     showFrame();
-    state.textContent=r.scanned?'已扫码，请在京东 App 确认登录。已确认请稍候。':box?(mode==='password'?'登录页已加载：若未自动提交，请点击画面中的「登录」按钮。':'请用京东 App 扫码并在手机上确认'):'完成官网授权后，请保存并同步。';
+    state.textContent=r.scanned?'已扫码，请在京东 App 确认登录。已确认请稍候。':box?(mode==='password'?'登录页已加载：若未自动提交，请点击画面中的「登录」按钮。':(mode==='sms'&&key==='pdd'?'手机号已填入，请在画面上输入验证码并登录。':'请用京东 App 扫码并在手机上确认')):'完成官网授权后，请保存并同步。';
    }else{
     const r=await api('check',{token:id});
     if(id!==token)return;
