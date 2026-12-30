@@ -233,13 +233,15 @@ class Workspace:
                                 }
                             }
                         }''')
-                        # 2. Fill phone number
+                        # 2. Fill phone number using nativeInputValueSetter for React/Vue compatibility
                         filled = await page.evaluate('''(p) => {
                             const inputs = document.querySelectorAll('input');
                             for (const inp of inputs) {
                                 const t = (inp.placeholder || inp.getAttribute('aria-label') || '').toLowerCase();
                                 if (/手机|电话|号码|phone/i.test(t) || inp.type === 'tel') {
-                                    inp.focus(); inp.value = p;
+                                    inp.focus();
+                                    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                                    setter.call(inp, p);
                                     inp.dispatchEvent(new Event('input', {bubbles:true}));
                                     inp.dispatchEvent(new Event('change', {bubbles:true}));
                                     return true;
@@ -248,20 +250,54 @@ class Workspace:
                             return false;
                         }''', phone)
                         if filled:
-                            # 3. Check "同意服务协议" checkbox
+                            # Wait for SPA to process the input and enable the button
+                            await asyncio.sleep(1)
+                            # 3. Check "同意服务协议" checkbox - try broader selectors
                             await page.evaluate('''() => {
-                                const cbs = document.querySelectorAll('input[type=checkbox],.checkbox,.check');
+                                // Try checkbox inputs
+                                const cbs = document.querySelectorAll('input[type=checkbox]');
                                 for (const cb of cbs) {
                                     if (!cb.checked) {
                                         const label = cb.closest('label') || cb.parentElement;
-                                        const t = (label?.innerText || '').toLowerCase();
-                                        if (/同意|协议|条款|服务/.test(t)) {
+                                        const t = (label?.innerText || cb.id || '').toLowerCase();
+                                        if (/同意|协议|条款|服务|阅读/.test(t)) {
+                                            cb.click(); return;
+                                        }
+                                    }
+                                }
+                                // Try custom checkbox elements
+                                const custom = document.querySelectorAll('.checkbox,.check,.agree,.consent');
+                                for (const el of custom) {
+                                    if (!el.classList.contains('checked') && !el.querySelector('input[checked]')) {
+                                        const t = (el.innerText || el.className || '').toLowerCase();
+                                        if (/同意|协议|条款/.test(t)) {
+                                            el.click(); return;
+                                        }
+                                    }
+                                }
+                            }''')
+                            break
+                        # Fallback: use Playwright native fill for first visible text input
+                        try:
+                            phone_input = page.locator('input:visible').first
+                            await phone_input.fill(phone, timeout=2000)
+                            await asyncio.sleep(1)
+                            # Check agreement checkbox
+                            await page.evaluate('''() => {
+                                const cbs = document.querySelectorAll('input[type=checkbox]');
+                                for (const cb of cbs) {
+                                    if (!cb.checked) {
+                                        const label = cb.closest('label') || cb.parentElement;
+                                        const t = (label?.innerText || cb.id || '').toLowerCase();
+                                        if (/同意|协议|条款|服务|阅读/.test(t)) {
                                             cb.click(); return;
                                         }
                                     }
                                 }
                             }''')
                             break
+                        except Exception:
+                            pass
                     except Exception:
                         pass
             self.deadline = time.monotonic() + 300
