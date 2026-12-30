@@ -276,7 +276,7 @@ class Manager:
                 state, message = failure(exc)
                 fresh = {**old, 'state':state, 'message':message}
                 logging.warning('Sync %s / %s / %s',old['site'],state,type(exc).__name__)
-                if state == 'expired':
+                if state in ('expired', 'token_refresh'):
                     fresh = await self._try_relogin(aid, old, fresh)
             self.deadlines[aid] = self.next_deadline(aid)
             self.store.put(aid, {**fresh, 'attempt':NOW()})
