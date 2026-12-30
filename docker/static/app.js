@@ -465,7 +465,7 @@ function add(a,draft){
    },e.currentTarget)
   }
   for(const btn of $('#modes').children)btn.onclick=()=>use(btn.dataset.mode);
-  use(modes[key].includes(a?.method)?a.method:modes[key][0])
+  use(modes[key][0])
  }
  if(draft)site.value=draft.site;
  site.onchange=select;select();
