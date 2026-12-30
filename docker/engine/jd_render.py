@@ -34,7 +34,8 @@ _CARDS = r"""(() => {
             return {state:"empty", site, rows:[]};
         // Fallback: if CSS selectors found nothing but the page text contains
         // tracking numbers, extract them directly from the body text.
-        const fbCodes = [...new Set(Array.from(text.matchAll(/(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
+        const fbPattern = /(?:(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})|(JD\d{8,20})|([A-Z]{1,4}\d{12,20}))(?![A-Za-z0-9*＊-])/g;
+        const fbCodes = [...new Set(Array.from(text.matchAll(fbPattern),m=>m[1]||m[2]||m[3]))];
         if (fbCodes.length) {
             return {state:"orders", site, rows:fbCodes.slice(0,40).map((code,i)=>({i,title:"",image:"",status:"",date:"",codes:[code],carrier:"",pickupCode:"",event:"",estimatedDeliveryDesc:""}))};
         }
@@ -47,17 +48,20 @@ _CARDS = r"""(() => {
         const status = get("statusText",".order-status,.order_status,.orderStatus,.status,.state .ftx-02,.state .ftx-03").slice(0,32);
         const logistics = Array.from(card.querySelectorAll('[class*="logisticsBar-"],.logistics,.logistics-info,.track-info,.express-info,.order-track,.logistics_info'))
            .map(el=>el.innerText||"").join("\n");
+        // Fallback: if logistics selectors found nothing, use card text directly
+        const cardText = logistics || card.innerText || "";
         const hints = ["本人已签收","本人签收","已取件","待取件","待自提","已入柜","已入库","驿站代收","已签收","已送达","已完成","派送中","运输中","待揽收","待发货","已发货","已出库","已揽收","已取消"];
-        const ticket = logistics.match(/(?:取件码|取货码)\s*[:：]\s*([A-Za-z0-9-]{3,15})(?![A-Za-z0-9*＊-])/);
-        const codes = [...new Set(Array.from(logistics.matchAll(/(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]))];
-        const carrier = ["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>logistics.includes(v))||"";
-        const eta = logistics.match(/预计(?:于|在)?\s*(?:今天|今日|明天|明日|后天|\d{1,2}月\d{1,2}日)\s*(?:(?:上午|下午|晚上)?\s*\d{1,2}(?::\d{2}|点|时)前?)?\s*(?:送达|到达|送到)/);
-        const event = codes.length===1 ? hints.find(s=>logistics.includes(s)) || "" : "";
+        const ticket = cardText.match(/(?:取件码|取货码)\s*[:：]\s*([A-Za-z0-9-]{3,15})(?![A-Za-z0-9*＊-])/);
+        const codePattern = /(?:(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})|(JD\d{8,20})|([A-Z]{1,4}\d{12,20}))(?![A-Za-z0-9*＊-])/g;
+        const codes = [...new Set(Array.from(cardText.matchAll(codePattern), m=>m[1]||m[2]||m[3]))];
+        const carrier = ["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>cardText.includes(v))||"";
+        const eta = cardText.match(/预计(?:于|在)?\s*(?:今天|今日|明天|明日|后天|\d{1,2}月\d{1,2}日)\s*(?:(?:上午|下午|晚上)?\s*\d{1,2}(?::\d{2}|点|时)前?)?\s*(?:送达|到达|送到)/);
+        const event = codes.length===1 ? hints.find(s=>cardText.includes(s)) || "" : "";
         return {i, title, image:pic.startsWith("https://")?pic.slice(0,1000):"",
                 estimatedDeliveryDesc: codes.length===1 && eta ? eta[0] : "",
                 status:status || event, date:get("orderTime",".order-time,.order_time,.dealtime").slice(0,30), codes,
                 carrier:codes.length===1?carrier:"",
-                pickupCode:new Set(codes).size===1 && ticket && !/验证码|已失效|已作废/.test(logistics) ? ticket[1] : "",
+                pickupCode:new Set(codes).size===1 && ticket && !/验证码|已失效|已作废/.test(cardText) ? ticket[1] : "",
                 event};
     });
     return {state:"orders", site, rows};
@@ -71,7 +75,7 @@ _DETAILS = r"""(() => {
     if(/验证身份|请完成安全验证|请先完成验证|请拖动滑块|访问受限|账号存在风险|安全校验/.test(text) ||
        /verify|risk|challenge|captcha|safecheck/i.test(location.pathname))return {check:true};
     if(!/订单跟踪|订单信息|物流详情|物流信息|订单详情/.test(text))return null;
-    const codes=Array.from(text.matchAll(/(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])/g),m=>m[1]);
+    const codes=Array.from(text.matchAll(/(?:(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})|(JD\d{8,20})|([A-Z]{1,4}\d{12,20}))(?![A-Za-z0-9*＊-])/g),m=>m[1]||m[2]||m[3]);
     const carrier=["京东物流","京东快递","顺丰速运","顺丰快递","中通快递","圆通速递","申通快递","韵达快递","极兔速递","邮政快递","德邦快递"].find(v=>text.includes(v)) || "";
     const traces=[];
     // Date headings can be shared by consecutive rows within one shipment.

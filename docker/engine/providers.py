@@ -2151,9 +2151,9 @@ class WebOrderClient(BaseProvider):
         body_text = " ".join(collector.text)[:250_000]
         if not parcels and re.search(r"请(?:先|重新)?登录后查看订单|登录(?:状态)?已失效", body_text):
             raise JdLoginRequired("京东登录已失效，请重新登录")
-        pattern = re.compile(r"(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})(?![A-Za-z0-9*＊-])")
+        pattern = re.compile(r"(?:(?:物流单号|运单号码?|快递单号|快递号码?|运单编号|运单号|配送单号|货运单号|物流号|运单编码|快递编码)\s*[:：]?\s*([A-Za-z0-9-]{8,48})|(JD\d{8,20})|([A-Z]{1,4}\d{12,20}))(?![A-Za-z0-9*＊-])")
         for match in pattern.finditer(body_text):
-            tracking = match.group(1)
+            tracking = match.group(1) or match.group(2) or match.group(3)
             if tracking.upper() in seen or not _valid_tracking(tracking):
                 continue
             parcel = Parcel(
