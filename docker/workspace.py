@@ -379,6 +379,10 @@ class Workspace:
             if not (0 <= x < self.size[0] and 0 <= y < self.size[1]):
                 raise Notice('点击位置无效。')
             await page.mouse.click(x, y)
+        if data.get('type'):
+            await page.keyboard.type(str(data['type']), delay=80)
+        if data.get('enter'):
+            await page.keyboard.press('Enter')
         if data.get('wheel'):
             await page.mouse.wheel(0, max(-540, min(540, int(data['wheel']))))
         # Capture the current viewport without waiting for web fonts or page load.

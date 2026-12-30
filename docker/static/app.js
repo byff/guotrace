@@ -454,7 +454,7 @@ function add(a,draft){
       const out=await api('begin',{...args,username:$('#username').value,password:$('#pwd').value});
       if(!modal.open){await api('close',{token:out.token});return}
       token=out.token;
-      workspace('password',key,out,'已自动填入账号密码并提交。若官网出现滑块或验证码，请在画面上拖动完成验证。若未自动提交，请直接点击画面中的「登录」按钮，然后点「保存并同步」。',a,args);return
+      workspace('password',key,out,'已自动填入账号密码并提交。若官网出现滑块或验证码，请在画面上拖动完成验证。如需输入手机验证码，点击输入框后直接键盘输入，按回车提交。若未自动提交，请直接点击画面中的「登录」按钮，然后点「保存并同步」。',a,args);return
      }
      const gen=flowGeneration;
      const out=await api('begin',{...args,phone:$('#phone')?.value,clean:$('#clean')?.checked});
@@ -477,6 +477,7 @@ function workspace(mode,key,out,tip,account,draft){
  panel(sites[key]+'登录', (mode==='sms'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
   web?'<div class="line webnav"><span id="host">正在连接官网…</span><button class="link" id="zoomQr" hidden>放大扫码</button><button class="link" id="home">返回订单页</button></div>'+
   '<div id="loading" role="status">正在加载登录页，请稍候…</div><img hidden class="frame" id="frame" alt="官网授权页面"><canvas id="bigQr" width="480" height="480" hidden aria-label="京东官网扫码区域"></canvas>'+
+  '<input id="kbfocus" type="text" autocomplete="off" style="position:fixed;top:-100px;width:1px;height:1px;opacity:0" aria-hidden="true">'+
   '<p class="fine">'+tip+(mode==='web'?' 若平台要求输入密码或验证，请关闭并使用其他登录方式。':'')+'</p>':
   '<img class="qr" alt="扫码登录" src="data:image/png;base64,'+out.image+'"><p>'+tip+'</p>')+
   '<div class="line"><p role="status" id="status">'+(mode==='qr'?'等待扫码':web?'等待官网画面':'确认后请保存登录状态')+'</p><button class="soft" id="retry" hidden>重试画面</button><button class="primary" id="commit" '+(mode==='sms'?'':'disabled')+'>保存并同步</button></div>');
@@ -564,6 +565,18 @@ function workspace(mode,key,out,tip,account,draft){
   frame.addEventListener('touchmove',e=>{if(dragStart&&Date.now()-last>60){dragStart.push(pt(e));last=Date.now()}},{passive:true});
   frame.addEventListener('touchend',e=>{if(dragStart){const pts=dragStart;dragStart=null;tick({drag:pts})}});
   $('#frame').onwheel=e=>{if(Date.now()-last>450){last=Date.now();tick({wheel:e.deltaY})}};
+  // Keyboard input: focus hidden input on click, send typed text to backend
+  const kbfocus=$('#kbfocus');
+  frame.addEventListener('mousedown',()=>{if(!dragStart)kbfocus.focus()});
+  frame.addEventListener('touchstart',()=>{if(!dragStart)kbfocus.focus()},{passive:true});
+  kbfocus.addEventListener('input',()=>{
+   const v=kbfocus.value;if(!v)return;
+   kbfocus.value='';
+   tick({type:v}).catch(()=>{});
+  });
+  kbfocus.addEventListener('keydown',e=>{
+   if(e.key==='Enter'){tick({enter:1}).catch(()=>{});e.preventDefault()}
+  });
  }
  if(mode!=='sms')tick();
  save.onclick=()=>run(async()=>{
