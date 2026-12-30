@@ -2,7 +2,7 @@ import {mountMap} from '/guotrace/guotrace-map.js';
 const $ = s=>document.querySelector(s);
 const sites={cainiao:"菜鸟",taobao:"淘宝",jd:"京东",pdd:"拼多多",fengchao:"丰巢",xiaomi:"小米快递"};
 const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信验证码',password:'账号密码'};
-const modes={cainiao:['qr','web','cookie','password'],taobao:['qr','web','cookie','password'],jd:['web','cookie','password'],pdd:['web','cookie','sms'],xiaomi:['qr','cookie'],fengchao:['sms']};
+const modes={cainiao:['password','qr','web','cookie'],taobao:['password','qr','web','cookie'],jd:['password','web','cookie'],pdd:['sms','web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
 const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
 const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
 const states={ok:'同步正常',partial:'部分同步',token_refresh:'临时令牌更新未完成',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
