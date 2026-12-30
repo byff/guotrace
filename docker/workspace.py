@@ -189,9 +189,34 @@ class Workspace:
             buf = io.BytesIO()
             qrcode.make(state.code_content).save(buf, format='PNG')
             return {'image': encode(buf.getvalue())}
-        if self.action == 'sms' and self.site == 'fengchao':
-            self.challenge = await FengchaoClient.async_send_code(session, phone)
-            return {'sent': True}
+        if self.action == 'sms' and self.site in ('fengchao', 'pdd'):
+            if self.site == 'fengchao':
+                self.challenge = await FengchaoClient.async_send_code(session, phone)
+                return {'sent': True}
+            # Pinduoduo SMS login: open the login page in headless browser,
+            # user enters phone + SMS code on the live screen view.
+            self.directory.mkdir(mode=0o700)
+            self.pw = await async_playwright().start()
+            w, h = self.size
+            self.context = await self.pw.chromium.launch_persistent_context(
+                str(self.directory), executable_path=os.environ.get('BROWSER_BIN', '/usr/bin/chromium'),
+                headless=True, timeout=85000, accept_downloads=False, service_workers='block', locale='zh-CN',
+                timezone_id='Asia/Shanghai', viewport={'width': w, 'height': h},
+                is_mobile=True, has_touch=True,
+                args=['--disable-sync', '--disable-background-networking', '--disable-extensions',
+                      '--disk-cache-size=33554432', '--disable-features=Translate',
+                      '--disable-blink-features=AutomationControlled', '--no-sandbox'],
+            )
+            await self.context.route('**/*', self._filter)
+            await self.context.add_init_script(
+                'Object.defineProperty(navigator,"webdriver",{get:()=>undefined});'
+                'window.chrome={runtime:{}};'
+                'Object.defineProperty(navigator,"plugins",{get:()=>[1,2,3,4,5]});'
+                'Object.defineProperty(navigator,"languages",{get:()=>["zh-CN","zh","en"]});'
+            )
+            await self.home()
+            self.deadline = time.monotonic() + 300
+            return {'width': w, 'height': h}
         raise Notice('该平台不支持这个登录方式。')
 
     async def _filter(self, route):
@@ -447,7 +472,7 @@ class Workspace:
     async def credentials(self, data):
         if self.context:
             # Do not visit or read any profile outside the one created for this transaction.
-            if self.action == 'password':
+            if self.action in ('password', 'sms') and self.site in ('taobao', 'cainiao', 'jd', 'pdd'):
                 await self._wait_off_login(self.page())
             rows = await self.context.cookies([portal(self.site)])
             return browser_login(self.site, rows)

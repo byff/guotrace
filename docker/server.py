@@ -190,7 +190,8 @@ class Manager:
                     password = str(data.get('password', ''))
                     if not username or not password:
                         raise Notice('请填写用户名和密码。')
-                if method == 'sms':
+                if method == 'sms' and site not in ('fengchao', 'pdd'):
+                    raise Notice('该平台暂不支持短信验证码登录。')
                     self.limit('sms', 1, 90)
                     self.limit('smsday', 5, 86400)
                 flow = self.flow = Workspace(self.store.path, user, site, method, name, aid,
@@ -285,16 +286,24 @@ class Manager:
         # A stored password lets the daemon restore the session by itself instead of
         # waiting for a manual QR scan. Rate limited to avoid hammering a dead account.
         creds = old.get('creds') or {}
-        if (self.flow or not creds.get('password') or old['site'] not in ('taobao', 'cainiao', 'jd')
-                or not old.get('auto_relogin', True) or not self._relogin_allowed(aid)):
+        site = old['site']
+        if (self.flow or not old.get('auto_relogin', True) or not self._relogin_allowed(aid)):
             return fresh
-        flow = Workspace(self.store.path, 'auto-relogin', old['site'], 'password', old['name'], aid,
-                         creds.get('username', ''), creds['password'])
+        # Pinduoduo uses SMS login (browser-based), others use password.
+        if site in ('taobao', 'cainiao', 'jd'):
+            if not creds.get('password'):
+                return fresh
+            flow = Workspace(self.store.path, 'auto-relogin', site, 'password', old['name'], aid,
+                             creds.get('username', ''), creds['password'])
+        elif site == 'pdd':
+            flow = Workspace(self.store.path, 'auto-relogin', site, 'sms', old['name'], aid)
+        else:
+            return fresh
         try:
             await flow.open(http(), '')
             new_creds = await flow.credentials({})
             merged = {**creds, **new_creds}
-            candidate = {**old, 'creds': merged, 'method': 'password'}
+            candidate = {**old, 'creds': merged, 'method': 'sms' if site == 'pdd' else 'password'}
             async with asyncio.timeout(130):
                 verified = await read_account(candidate)
             self.relogin_failures.pop(aid, None)
@@ -422,7 +431,9 @@ class Manager:
                 return {}
             if action == 'set_relogin':
                 auto = data.get('auto_relogin') is True
-                if not (account.get('creds') or {}).get('password'):
+                if account['site'] not in ('taobao', 'cainiao', 'jd', 'pdd'):
+                    raise Notice('该平台不支持自动重新登录。')
+                if account['site'] != 'pdd' and not (account.get('creds') or {}).get('password'):
                     raise Notice('该账号没有保存登录密码，无法自动重新登录。')
                 self.store.put(aid, {**account, 'auto_relogin': auto})
                 return {'ok': True}

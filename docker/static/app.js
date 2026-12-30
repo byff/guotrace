@@ -2,7 +2,7 @@ import {mountMap} from '/guotrace/guotrace-map.js';
 const $ = s=>document.querySelector(s);
 const sites={cainiao:"菜鸟",taobao:"淘宝",jd:"京东",pdd:"拼多多",fengchao:"丰巢",xiaomi:"小米快递"};
 const methods={web:'官网扫码',cookie:'Cookie',qr:'直接扫码',sms:'短信验证码',password:'账号密码'};
-const modes={cainiao:['qr','web','cookie','password'],taobao:['qr','web','cookie','password'],jd:['web','cookie','password'],pdd:['web','cookie'],xiaomi:['qr','cookie'],fengchao:['sms']};
+const modes={cainiao:['qr','web','cookie','password'],taobao:['qr','web','cookie','password'],jd:['web','cookie','password'],pdd:['web','cookie','sms'],xiaomi:['qr','cookie'],fengchao:['sms']};
 const labels={ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",delivered:"已签收",picked_up:"已取件",returned:"已退回",cancelled:"已取消",exception:"异常",unknown:"其他"};
 const groups={all:"全部",ready_for_pickup:"待取件",out_for_delivery:"派送中",in_transit:"运输中",pending_shipment:"待发货",done:"已完成",other:"其他"};
 const states={ok:'同步正常',partial:'部分同步',token_refresh:'临时令牌更新未完成',expired:'需重新登录',limit:'平台限流',verify:'需要验证',network:'连接异常',error:'同步异常'};
@@ -406,7 +406,7 @@ function renderAccounts(){
  }
 }
 function edit(a){
- panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><label class="check"><input id="followAll" type="checkbox" '+(a.follow_all?'checked':'')+'>默认关注这个账号的全部包裹</label><label class="check"><input id="autoR" type="checkbox" '+(a.auto_relogin?'checked':'')+'>Cookie失效时自动用密码登录</label><p>单件关注设置优先。HA 提醒需另建 Docker 版蓝图自动化。</p><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
+ panel('账号设置','<label>账号名称<input id="name" maxlength="36" value="'+esc(a.name)+'"></label><label class="check"><input id="enabled" type="checkbox" '+(a.enabled?'checked':'')+'>定时同步</label><label class="check"><input id="followAll" type="checkbox" '+(a.follow_all?'checked':'')+'>默认关注这个账号的全部包裹</label>'+(a.site==='pdd'?'<label class="check"><input id="autoR" type="checkbox" '+(a.auto_relogin?'checked':'')+'>Cookie失效时自动打开登录页</label>':'<label class="check"><input id="autoR" type="checkbox" '+(a.auto_relogin?'checked':'')+'>Cookie失效时自动用密码登录</label>')+'<p>单件关注设置优先。HA 提醒需另建 Docker 版蓝图自动化。</p><p>停止定时同步后仍可手动更新。移除账号将同时删除本机保存的包裹和登录资料。</p><div class="line"><button class="danger" id="remove">移除账号</button><button class="primary" id="save">保存设置</button></div>');
  $('#save').onclick=e=>run(async()=>{await api('edit',{id:a.id,name:$('#name').value,enabled:$('#enabled').checked,follow_all:$('#followAll').checked});await api('set_relogin',{id:a.id,auto_relogin:$('#autoR').checked});modal.close();await update()},e.currentTarget);
  $('#remove').onclick=e=>run(async()=>{if(confirm('确认移除「'+a.name+'」及本地保存的数据？')){await api('remove',{id:a.id});modal.close();await update()}},e.currentTarget)
 }
@@ -421,7 +421,7 @@ function add(a,draft){
   $('#modes').innerHTML=modes[key].map(k=>'<button data-mode="'+k+'">'+methods[k]+'</button>').join('');
   function use(k){
    for(const btn of $('#modes').children)btn.classList.toggle('active',btn.dataset.mode===k);
-   const tips={jd:'请用京东 App 扫码，进入国内站「我的订单」。',pdd:'在拼多多订单页选择官网提供的授权入口。仅支持扫码或点击确认。',taobao:'使用手机淘宝扫码确认，授权后保存。',cainiao:'菜鸟包裹通过淘宝物流页授权，请用对应淘宝账号。',xiaomi:'用小米账号扫码授权小米快递。'};
+   const tips={jd:'请用京东 App 扫码，进入国内站「我的订单」。',pdd:'拼多多仅支持短信验证码登录。请在下方输入手机号，官网会发送验证码。',taobao:'使用手机淘宝扫码确认，授权后保存。',cainiao:'菜鸟包裹通过淘宝物流页授权，请用对应淘宝账号。',xiaomi:'用小米账号扫码授权小米快递。'};
    const keys={jd:'请使用京东国内站「我的订单」列表页。电脑网页需要 pin 和 thor，手机网页需要 pt_pin 和 pt_key。请勿混用两个账号。',taobao:'淘宝物流页的完整 Cookie，需包含 unb。',cainiao:'淘宝物流页的完整 Cookie，需包含 unb。',pdd:'拼多多订单页 Cookie，需包含 PDDAccessToken 和 pdd_user_id 或 pdduid。',xiaomi:'需包含同一账号的 cUserId 和 assistant_serviceToken 或 serviceToken。'};
    const urls={jd:'https://order.jd.com/center/list.action',pdd:'https://mobile.yangkeduo.com/orders.html',taobao:'https://h5.m.taobao.com/mlapp/olist.html',cainiao:'https://h5.m.taobao.com/mlapp/olist.html',xiaomi:'https://account.xiaomi.com/'};
    const cookieHelp=key==='jd'?
@@ -429,10 +429,10 @@ function add(a,draft){
     '<div class="btns"><a href="'+urls.jd+'" target="_blank" rel="noreferrer">电脑订单页 ↗</a><a href="https://trade.m.jd.com/order/orderlist_jdm.shtml" target="_blank" rel="noreferrer">手机订单页 ↗</a></div>':
     '<a href="'+urls[key]+'" target="_blank" rel="noreferrer">打开官网 ↗</a>';
    $('#method').innerHTML=(k==='cookie'?'<p>'+keys[key]+'</p>'+cookieHelp+'<label>Cookie<textarea id="cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="只粘贴本人的 Cookie 值"></textarea></label>':
-    k==='sms'?'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>':
+    k==='sms'?(key==='pdd'?'<label>拼多多手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后打开拼多多登录页，请在画面上输入收到的短信验证码。</p>':'<label>丰巢绑定的手机号<input type="tel" id="phone" maxlength="11" placeholder="请输入本人手机号"></label><p>继续后由丰巢发送登录验证码。</p>'):
     k==='password'?'<label>登录用户名<input id="username" autocomplete="username" placeholder="手机号或邮箱"></label><label>登录密码<input id="pwd" type="password" autocomplete="current-password" placeholder="登录密码"></label><p class="fine">登录成功后自动保存 Cookie 并同步。以后 Cookie 失效时会自动用这个密码重新登录，密码加密存储在本地。</p>':
     '<p>'+tips[key]+(k==='web'?' 网页可点击，不能输入密码。需要文本输入时请改用 Cookie。':' 二维码有效期由平台决定。')+'</p>')+
-    (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:'发送验证码',qr:'获取二维码',password:'自动登录并同步'})[k]+'</button>';
+    (k==='web'&&a?.method==='web'?'<label class="check"><input id="clean" type="checkbox"> 用全新窗口登录（默认沿用独立浏览器）</label>':'')+'<button id="start" class="primary wide">'+({cookie:'验证并同步',web:'打开官网登录窗口',sms:key==='pdd'?'打开登录页':'发送验证码',qr:'获取二维码',password:'自动登录并同步'})[k]+'</button>';
    $('#start').onclick=e=>run(async()=>{
     if(!name.value.trim())throw Error('请填写账号名称');
     const args={site:key,id:a?.id||'',name:name.value,method:k};
@@ -472,15 +472,15 @@ function add(a,draft){
  if(draft){name.value=draft.name;$('#modes [data-mode="'+draft.method+'"]')?.click()}
 }
 function workspace(mode,key,out,tip,account,draft){
- const id=token,web=mode==='web'||mode==='password';
+ const id=token,web=mode==='web'||mode==='password'||(mode==='sms'&&key==='pdd');
  modal.classList.toggle('browser',web&&key!=='pdd');
- panel(sites[key]+'登录', (mode==='sms'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
+ panel(sites[key]+'登录', (mode==='sms'&&key!=='pdd'?'<label>丰巢短信验证码<input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>':
   web?'<div class="line webnav"><span id="host">正在连接官网…</span><button class="link" id="zoomQr" hidden>放大扫码</button><button class="link" id="home">返回订单页</button></div>'+
   '<div id="loading" role="status">正在加载登录页，请稍候…</div><img hidden class="frame" id="frame" alt="官网授权页面"><canvas id="bigQr" width="480" height="480" hidden aria-label="京东官网扫码区域"></canvas>'+
   '<div id="kbBox"><label>输入验证码<input id="kbfocus" type="text" inputmode="numeric" maxlength="8" placeholder="手机验证码"></label><button id="kbSend" class="primary">发送</button></div>'+
   '<p class="fine">'+tip+(mode==='web'?' 若平台要求输入密码或验证，请关闭并使用其他登录方式。':'')+'</p>':
   '<img class="qr" alt="扫码登录" src="data:image/png;base64,'+out.image+'"><p>'+tip+'</p>')+
-  '<div class="line"><p role="status" id="status">'+(mode==='qr'?'等待扫码':web?'等待官网画面':'确认后请保存登录状态')+'</p><button class="soft" id="retry" hidden>重试画面</button><button class="primary" id="commit" '+(mode==='sms'?'':'disabled')+'>保存并同步</button></div>');
+  '<div class="line"><p role="status" id="status">'+(mode==='qr'?'等待扫码':web?'等待官网画面':'确认后请保存登录状态')+'</p><button class="soft" id="retry" hidden>重试画面</button><button class="primary" id="commit" '+(mode==='sms'&&key!=='pdd'?'':'disabled')+'>保存并同步</button></div>');
  const state=$('#status'),save=$('#commit');
  const frame=$('#frame'),zoom=$('#zoomQr'),big=$('#bigQr'),retry=$('#retry'),loading=$('#loading');
  let last=0,waiting=false,frameBusy=false,failures=0,box=null,enlarge=window.innerWidth<700;
@@ -575,7 +575,7 @@ function workspace(mode,key,out,tip,account,draft){
   kbSend.onclick=()=>{const v=kbfocus.value.trim();if(!v)return;kbfocus.value='';tick({type:v,enter:1}).catch(()=>{})};
   kbfocus.addEventListener('keydown',e=>{if(e.key==='Enter'){kbSend.click();e.preventDefault()}});
  }
- if(mode!=='sms')tick();
+ if(web||mode==='sms')tick();
  save.onclick=()=>run(async()=>{
   waiting=true;clearTimeout(poll);state.textContent='正在核对账号和订单…';
   const start=Date.now(),progress=setInterval(()=>{state.textContent='正在核对订单 · '+Math.floor((Date.now()-start)/1000)+' 秒，请勿重复扫码'},1000);
