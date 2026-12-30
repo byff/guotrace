@@ -47,3 +47,4 @@
       .gt-map-info strong { display:block; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .gt-map-info small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:3px; overflow-wrap:anywhere; }
       .gt-map-info button, .gt-locate { background:var(--gt-accent-soft); border:0; cursor:pointer; color:var(--gt-accent); font-size:13px; padding:7px 10px; border-radius:9px; }
+      .station{font-weight:700;color:var(--teal);background:var(--soft);padding:8px 12px;border-radius:10px;display:inline-block;margin:12px 0 6px}
