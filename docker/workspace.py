@@ -252,30 +252,39 @@ class Workspace:
                         if filled:
                             # Wait for SPA to process the input and enable the button
                             await asyncio.sleep(1)
-                            # 3. Check "同意服务协议" checkbox - try broader selectors
-                            await page.evaluate('''() => {
-                                // Try checkbox inputs
-                                const cbs = document.querySelectorAll('input[type=checkbox]');
-                                for (const cb of cbs) {
-                                    if (!cb.checked) {
-                                        const label = cb.closest('label') || cb.parentElement;
-                                        const t = (label?.innerText || cb.id || '').toLowerCase();
-                                        if (/同意|协议|条款|服务|阅读/.test(t)) {
-                                            cb.click(); return;
+                            # 3. Check "同意服务协议" - click any element containing the text
+                            # Pinduoduo uses custom span/div checkboxes, not real inputs
+                            for attempt in range(5):
+                                try:
+                                    # Approach 1: Click element containing "已阅读" text
+                                    clicked = await page.evaluate('''() => {
+                                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                                        let node;
+                                        while (node = walker.nextNode()) {
+                                            const t = node.textContent || '';
+                                            if (/已阅读.*同意|同意.*协议|阅读.*同意/.test(t)) {
+                                                let el = node.parentElement;
+                                                // Click the checkbox icon (sibling/parent of text)
+                                                for (let i = 0; i < 3 && el; i++) {
+                                                    const icon = el.querySelector('span,div,i,svg');
+                                                    if (icon && (icon.className || '').toString().match(/check|box|agree|protocol/i)) {
+                                                        icon.click(); return 'icon';
+                                                    }
+                                                    el = el.parentElement;
+                                                }
+                                                // Fallback: click the text element's parent
+                                                node.parentElement?.click(); return 'parent';
+                                            }
                                         }
-                                    }
-                                }
-                                // Try custom checkbox elements
-                                const custom = document.querySelectorAll('.checkbox,.check,.agree,.consent');
-                                for (const el of custom) {
-                                    if (!el.classList.contains('checked') && !el.querySelector('input[checked]')) {
-                                        const t = (el.innerText || el.className || '').toLowerCase();
-                                        if (/同意|协议|条款/.test(t)) {
-                                            el.click(); return;
-                                        }
-                                    }
-                                }
-                            }''')
+                                        return null;
+                                    }''')
+                                    if clicked:
+                                        break
+                                    # Approach 2: Use Playwright native click on text
+                                    await page.locator('text=已阅读').first.click(timeout=2000)
+                                    break
+                                except Exception:
+                                    await asyncio.sleep(0.5)
                             break
                         # Fallback: use Playwright native fill for first visible text input
                         try:
@@ -283,18 +292,12 @@ class Workspace:
                             await phone_input.fill(phone, timeout=2000)
                             await asyncio.sleep(1)
                             # Check agreement checkbox
-                            await page.evaluate('''() => {
-                                const cbs = document.querySelectorAll('input[type=checkbox]');
-                                for (const cb of cbs) {
-                                    if (!cb.checked) {
-                                        const label = cb.closest('label') || cb.parentElement;
-                                        const t = (label?.innerText || cb.id || '').toLowerCase();
-                                        if (/同意|协议|条款|服务|阅读/.test(t)) {
-                                            cb.click(); return;
-                                        }
-                                    }
-                                }
-                            }''')
+                            for attempt in range(5):
+                                try:
+                                    await page.locator('text=已阅读').first.click(timeout=2000)
+                                    break
+                                except Exception:
+                                    await asyncio.sleep(0.5)
                             break
                         except Exception:
                             pass
